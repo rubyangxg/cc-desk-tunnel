@@ -19,7 +19,7 @@
   "scripts": {
     "doctor": "node scripts/doctor.mjs",
     "check": "node scripts/check.mjs",
-    "typecheck": "node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc --noEmit",
+    "typecheck": "node --max-old-space-size=12288 ./node_modules/typescript/bin/tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test apps/server/test/*.test.ts packages/i18n/test/*.test.mjs packages/protocol/test/*.test.ts apps/desktop/test-main/*.test.mjs apps/cli/test/*.test.mjs",
