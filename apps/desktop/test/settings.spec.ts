@@ -11,6 +11,7 @@ for (const protocol of [PROTOCOL_VERSION, 24, 26]) {
   }) => {
     const values: NativeSettings = {
       autoCompactEnabled: null,
+      todoTools: null,
       autoCompactWindow: 250_000,
       alwaysThinkingEnabled: null,
       showThinkingSummaries: null,

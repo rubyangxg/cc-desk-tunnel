@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROTOCOL_VERSION } from '@cc-desk-tunnel/protocol';
-import { login, screenshots } from './helpers.ts';
+import { connectionArgs, login, screenshots } from './helpers.ts';
 
 const shots = resolve(screenshots, 'settings-layout');
 const every = [

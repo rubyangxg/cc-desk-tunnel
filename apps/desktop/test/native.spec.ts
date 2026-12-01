@@ -2,6 +2,7 @@ import { test, expect, _electron } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { connectionArgs } from './helpers.ts';
 
 test.use({ trace: 'off' });
 const project = resolve('.local/gui-subscription/中文 项目');

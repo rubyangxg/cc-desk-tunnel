@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { createSession, login, send, settled, screenshots } from './helpers.ts';
+import { connectionArgs, createSession, login, send, settled, screenshots } from './helpers.ts';
 
 test.describe('on a touch screen', () => {
   test.use({ hasTouch: true, isMobile: true });

@@ -98,7 +98,7 @@ export async function exportSession(
   client: ProxyClient,
   session: Session,
   profile?: ConnectionProfile,
-  options: ExportOptions = {},
+  options: ExportOptions = { content: 'all' },
 ) {
   if (client.state.selectedId !== session.id) client.select(session.id);
   await client.waitForHistory(session.id);

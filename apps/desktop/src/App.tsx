@@ -37,6 +37,7 @@ import {
   Settings,
   SquareTerminal,
   Trash2,
+  Unplug,
   UserRound,
   X,
 } from 'lucide-react';
@@ -69,7 +70,7 @@ import { say, useT } from './i18n.ts';
 import Composer from './Composer.tsx';
 import SessionBar from './SessionBar.tsx';
 import { deviceName, isHere, thisDevice } from './device.ts';
-import { clientInstallers, updatePolicy } from './client-update-policy.ts';
+import { clientInstallers, selfUpdating, updatePolicy } from './client-update-policy.ts';
 import { useClientUpgrade } from './client-upgrade.ts';
 import { useDrafts } from './drafts.ts';
 import { useDrawerSwipe } from './useDrawerSwipe.ts';
@@ -3232,7 +3233,13 @@ export function App({
                     : signedOut
                       ? null
                       : (quota?.rateLimits ?? null),
-                  error: serverPool ? sessionAccount?.error : quota?.error,
+                  error: serverPool
+                    ? sessionAccount?.error
+                      ? say(sessionAccount.error)
+                      : undefined
+                    : quota?.error
+                      ? say(quota.error)
+                      : undefined,
                 }}
                 openAccount={() => open('settings', 'account')}
               />

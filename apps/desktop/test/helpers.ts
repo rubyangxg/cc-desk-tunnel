@@ -87,3 +87,10 @@ export async function settled(page: Page) {
 
 // Personal desktop keeps the original root-profile launcher.
 export const connectionArgs = (profile: string, _fresh = false) => [`--user-data-dir=${profile}`];
+
+// Personal architecture has no separate launcher window; the login page is the first window.
+export async function signInWindow(application: ElectronApplication) {
+  const page = await application.firstWindow();
+  await expect(page.getByRole('heading', { name: '连接代理服务', exact: true })).toBeVisible();
+  return page;
+}

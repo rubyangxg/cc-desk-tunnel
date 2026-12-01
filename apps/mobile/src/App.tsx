@@ -19,6 +19,10 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Session, SessionEvent } from '@cc-desk-tunnel/protocol';
+import { createI18n, sourceLanguage, wordsText, type Words } from '@cc-desk-tunnel/i18n';
+
+const textOf = (words: Words) => wordsText(createI18n(sourceLanguage).t, words);
+
 import type { ProxyClient } from '../../desktop/src/client.ts';
 import QuestionCard, { questionsOf } from '../../desktop/src/QuestionCard.tsx';
 import { Controllers } from './controller.ts';
@@ -725,7 +729,7 @@ function Chat({
               {queue.paused ? <Send size={18} /> : <CirclePause size={18} />}
             </button>
           </div>
-          {queue.reason && <small>{queue.reason}</small>}
+          {queue.reason && <small>{textOf(queue.reason)}</small>}
           {queue.items.map((q) => (
             <div className="queue-item" key={q.id}>
               <span>{q.text}</span>

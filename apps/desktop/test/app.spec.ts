@@ -10,6 +10,7 @@ import {
   send,
   sessionAction,
   settled,
+  connectionArgs,
 } from './helpers.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -174,7 +175,12 @@ test('Electron loads the built UI with sandbox and closes its execution connecti
   for (const [name, value] of Object.entries(process.env))
     if (value !== undefined && name !== 'ELECTRON_RUN_AS_NODE') env[name] = value;
   const application = await _electron.launch({
-    args: [resolve('apps/desktop'), '--smoke-test', '--lang=zh-CN', ...args],
+    args: [
+      resolve('apps/desktop'),
+      '--smoke-test',
+      '--lang=zh-CN',
+      ...connectionArgs(resolve('.local/ui-test/profile-sandbox')),
+    ],
     env,
   });
   let sessionTitle = '';

@@ -1,6 +1,7 @@
 import { test, expect, _electron } from '@playwright/test';
 import { readFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { connectionArgs } from './helpers.ts';
 import { execFile } from 'node:child_process';
 
 test.use({ trace: 'off' });

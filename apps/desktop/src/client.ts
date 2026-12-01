@@ -1493,7 +1493,7 @@ export class ProxyClient {
         capture: capturePage,
         collect,
         command,
-        ...('sessionId' in command ? { sessionId: command.sessionId } : {}),
+        ...('sessionId' in command ? { sessionId: command.sessionId ?? undefined } : {}),
         renew,
         progress,
       });

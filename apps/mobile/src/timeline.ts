@@ -1,4 +1,9 @@
 import type { SessionEvent, Session } from '@cc-desk-tunnel/protocol';
+import { createI18n, sourceLanguage, wordsText, type Words } from '@cc-desk-tunnel/i18n';
+
+const t = createI18n(sourceLanguage).t;
+const textOf = (words: Words) => wordsText(t, words);
+
 export type Line = {
   key: string;
   kind: 'user' | 'assistant' | 'notice' | 'error' | 'tool' | 'thinking';
@@ -16,10 +21,11 @@ export function timeline(events: SessionEvent[]): Line[] {
       const kind = p.type === 'text.delta' ? 'assistant' : 'thinking';
       const group = `${e.runId}:${p.messageId}:${kind}`;
       const last = lines.at(-1);
-      if (last?.key === group) last.text += p.text;
-      else lines.push({ key: group, kind, text: p.text });
-    } else if (p.type === 'native.notice') lines.push({ key, kind: 'notice', text: p.text });
-    else if (p.type === 'run.error') lines.push({ key, kind: 'error', text: p.message });
+      if (last?.key === group) last.text += textOf(p.text);
+      else lines.push({ key: group, kind, text: textOf(p.text) });
+    } else if (p.type === 'native.notice')
+      lines.push({ key, kind: 'notice', text: textOf(p.text) });
+    else if (p.type === 'run.error') lines.push({ key, kind: 'error', text: textOf(p.message) });
     else if (p.type === 'tool.requested')
       lines.push({ key, kind: 'tool', title: p.name, text: p.input });
     else if (p.type === 'tool.result')
