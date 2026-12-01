@@ -54,6 +54,7 @@ COPY --chown=ccdesktunnel:ccdesktunnel packages/protocol/src packages/protocol/s
 FROM node AS web-build
 ARG NPM_REGISTRY=
 COPY --chown=ccdesktunnel:ccdesktunnel CHANGELOG.md ./
+COPY --chown=ccdesktunnel:ccdesktunnel packages/i18n/src packages/i18n/src
 COPY --chown=ccdesktunnel:ccdesktunnel packages/protocol/src packages/protocol/src
 COPY --chown=ccdesktunnel:ccdesktunnel apps/desktop apps/desktop
 # A release archive's prebuilt client, if there is one. A directory given to COPY has its contents copied, the same
