@@ -12,11 +12,13 @@ import {
   Plus,
   RefreshCw,
   Shrink,
+  FolderSync,
   Square,
   SquareSlash,
 } from 'lucide-react';
 import { isWindowsPath } from '@cc-desk-tunnel/protocol';
 import type {
+  Task,
   AccountQuota,
   Effort,
   NativeCapabilities,
@@ -25,8 +27,11 @@ import type {
   PermissionMode,
   Session,
 } from '@cc-desk-tunnel/protocol';
+import { wordsText } from '@cc-desk-tunnel/i18n';
+import { useT } from './i18n.ts';
 import { slashCommands } from './commands.ts';
 import ComposerControls from './ComposerControls.tsx';
+import TaskChecklist from './TaskChecklist.tsx';
 import MessageInput, { messageLimit } from './MessageInput.tsx';
 import type { MessageInputHandle } from './MessageInput.tsx';
 import PermissionMenu from './PermissionMenu.tsx';
@@ -85,6 +90,7 @@ export default function Composer({
   nativeSession,
   metrics,
   quota,
+  tasks,
   openAccount,
   send,
   queueEnabled,
@@ -98,6 +104,7 @@ export default function Composer({
   refresh,
   configure,
   stop,
+  syncInstructions,
 }: {
   session: Session;
   // Absent for a session that belongs to no project.
@@ -123,6 +130,8 @@ export default function Composer({
   nativeSession: NativeSession | null;
   metrics: NativeMetrics | null;
   quota: AccountQuota | null;
+  // Claude Code's task list as the session's events leave it.
+  tasks: Task[];
   openAccount: () => void;
   // Sends the draft, or the text given instead of it.
   send: (text?: string, mode?: SendMode) => void;
@@ -142,7 +151,10 @@ export default function Composer({
     permissionMode?: PermissionMode;
   }) => Promise<void>;
   stop: () => void;
+  // Opens the sync of the project's instructions and skills with the service, where it can be done.
+  syncInstructions?: () => void;
 }) {
+  const t = useT();
   const input = useRef<MessageInputHandle>(null);
   const tooLong = draft.length > messageLimit;
   const sendMenu = usePopover();
@@ -190,10 +202,28 @@ export default function Composer({
           {
             key: 'compact',
             icon: <Shrink />,
-            title: '压缩上下文',
-            detail: metrics?.context ? `已使用 ${metrics.context.percentage}%` : '/compact',
+            title: t('session:composer.compact'),
+            detail: metrics?.context
+              ? t('session:composer.contextUsed', { percent: metrics.context.percentage })
+              : '/compact',
             disabled: controlsDisabled || !canCompact,
             run: compact,
+          },
+        ]
+      : []),
+    ...(syncInstructions && 'sync'.startsWith(typed)
+      ? [
+          {
+            key: 'sync',
+            icon: <FolderSync />,
+            title: t('session:composer.sync'),
+            detail: t('session:composer.syncDetail'),
+            disabled: false,
+            run: () => {
+              setSlashOpen(false);
+              setDraft('');
+              syncInstructions();
+            },
           },
         ]
       : []),
@@ -202,8 +232,8 @@ export default function Composer({
           {
             key: 'refresh',
             icon: <RefreshCw />,
-            title: '刷新原生状态',
-            detail: '上下文与订阅额度',
+            title: t('session:composer.refresh'),
+            detail: t('session:composer.refreshDetail'),
             disabled: controlsDisabled || refreshing,
             run: () => {
               setSlashOpen(false);
@@ -213,7 +243,7 @@ export default function Composer({
           },
         ]
       : []),
-    ...(slashOpen ? slashCommands(capabilities, typed) : []).map((command) => ({
+    ...(slashOpen ? slashCommands(t, capabilities, typed) : []).map((command) => ({
       key: `/${command.name}`,
       icon: <SquareSlash />,
       title: (
@@ -272,11 +302,12 @@ export default function Composer({
   }
   return (
     <div className="composer-area">
+      <TaskChecklist tasks={tasks} working={busy} />
       {menuShown && (
         <div
           className="slash-menu"
           role="listbox"
-          aria-label="会话命令"
+          aria-label={t('session:composer.commands')}
           ref={menu}
           id="slash-commands"
         >
@@ -322,7 +353,9 @@ export default function Composer({
               {queue?.paused ? <Play /> : <Pause />}
             </IconButton>
           </header>
-          {queue?.paused && queue.reason && <small role="status">{queue.reason}</small>}
+          {queue?.paused && queue.reason && (
+            <small role="status">{wordsText(t, queue.reason)}</small>
+          )}
           {queue?.handoff && !recoverQueue && (
             <small role="status">
               原消息仍保留在此处。若已有续接会话，请前往当前会话；否则请先升级服务端，并在项目所在电脑恢复队列。
@@ -369,7 +402,7 @@ export default function Composer({
         <button
           type="button"
           className="chip quiet"
-          aria-label="会话所在的项目"
+          aria-label={t('session:composer.project')}
           aria-haspopup="menu"
           title={session.projectPath}
           disabled={!chooseProject}
@@ -379,10 +412,10 @@ export default function Composer({
           }}
         >
           <Folder />
-          <span>{projectName ?? '普通会话'}</span>
+          <span>{projectName ?? t('session:composer.plain')}</span>
         </button>
         {branch && (
-          <span className="chip quiet" title="项目当前所在的 git 分支">
+          <span className="chip quiet" title={t('session:composer.branch')}>
             <GitBranch />
             <span>{branch}</span>
           </span>
@@ -418,8 +451,8 @@ export default function Composer({
           windows={isWindowsPath(session.projectPath)}
           placeholder={
             session.activeRun?.surface === 'terminal'
-              ? '会话在终端中打开，关闭终端后可以在这里接着聊'
-              : '随心输入…'
+              ? t('session:composer.inTerminal')
+              : t('session:composer.placeholder')
           }
           value={draft}
           disabled={inputDisabled}
@@ -472,7 +505,7 @@ export default function Composer({
         <div className="composer-toolbar" ref={toolbar}>
           {window.desktop && (
             <IconButton
-              title="添加文件：把文件的路径放进消息"
+              title={t('session:composer.addFiles')}
               className="attach-button"
               disabled={inputDisabled}
               onClick={() => void window.desktop!.chooseFiles().then(attach)}
@@ -482,18 +515,18 @@ export default function Composer({
           )}
           {!native ? (
             <label className="scenario-label">
-              场景
+              {t('session:simulation.scenario')}
               <select
-                aria-label="模拟场景"
+                aria-label={t('session:simulation.label')}
                 value={scenario}
                 onChange={(event) => setScenario(event.target.value as Scenario)}
                 disabled={busy || (!!session.activeRun && !queueEnabled)}
               >
-                <option value="chat">对话</option>
-                <option value="tool">工具审批</option>
-                <option value="question">提问</option>
-                <option value="plan">计划</option>
-                <option value="error">上游错误</option>
+                <option value="chat">{t('session:simulation.chat')}</option>
+                <option value="tool">{t('session:simulation.approval')}</option>
+                <option value="question">{t('session:simulation.question')}</option>
+                <option value="plan">{t('session:simulation.plan')}</option>
+                <option value="error">{t('session:simulation.upstreamError')}</option>
               </select>
             </label>
           ) : (
@@ -525,7 +558,7 @@ export default function Composer({
             session.activeRun.waiting !== 'background' &&
             session.activeRun.surface !== 'terminal' && (
               <IconButton
-                title="停止运行"
+                title={t('session:composer.stop')}
                 className="stop-button"
                 disabled={!connected || !ownsRun || busy}
                 onClick={stop}
@@ -534,7 +567,11 @@ export default function Composer({
               </IconButton>
             )}
           {resume && !draft.trim() ? (
-            <IconButton title="接着上一轮继续" className="send-button" onClick={resume}>
+            <IconButton
+              title={t('session:composer.continue')}
+              className="send-button"
+              onClick={resume}
+            >
               <Play />
             </IconButton>
           ) : (
@@ -542,8 +579,16 @@ export default function Composer({
               <button
                 type="submit"
                 className="icon-button send-button"
-                aria-label={sendMode === 'queue' ? '排队发送' : '发送消息'}
-                title={sendMode === 'queue' ? '排队发送（Enter）' : '直接发送（Ctrl+Enter）'}
+                aria-label={
+                  sendMode === 'queue' ? t('session:composer.queue') : t('session:composer.send')
+                }
+                title={
+                  tooLong
+                    ? t('session:composer.tooLong', { limit: messageLimit })
+                    : sendMode === 'queue'
+                      ? t('session:composer.queueHint')
+                      : t('session:composer.sendHint')
+                }
                 disabled={!draft.trim() || tooLong || inputDisabled}
               >
                 {sendMode === 'queue' ? <ListOrdered /> : <ArrowUp />}

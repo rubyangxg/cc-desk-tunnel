@@ -18,6 +18,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { ServiceUpdate } from '@cc-desk-tunnel/protocol';
 import { ServiceUpdates, isNewer, prebuiltPackage, serviceVersion } from '../src/updates.ts';
+import { zhOf } from './fixtures/zh.ts';
 
 // A stand-in for the GitHub releases API: one latest release with a manifest and an installer.
 async function feed(t: TestContext, version: string, runtime = 1) {
@@ -112,7 +113,10 @@ test('the same or an older release, or an unreachable page, offers nothing', asy
   const missing = f.updates({ repository: 'owner/absent' });
   await missing.check();
   assert.equal(missing.state.state, 'failed');
-  assert.match(missing.state.detail!, /404/);
+  assert.equal(
+    zhOf(missing.state.detail!),
+    '发布页无法访问（404）；跟踪私有仓库时需要在服务端配置只读令牌。',
+  );
 });
 
 test('the installer of the running version is fetched for clients and checked against the manifest', async (t) => {
@@ -397,7 +401,7 @@ test('the package built for this machine is installed without installing depende
   assert.deepEqual(f.fetched, [f.native]);
   assert.deepEqual(f.installs, []);
   assert.ok(existsSync(join(f.program, 'node_modules/ws/index.js')));
-  assert.ok(!f.states.some((state) => state.detail === '安装依赖'));
+  assert.ok(!f.states.some((state) => zhOf(state.detail ?? '') === '安装依赖'));
 });
 
 test('without a usable prebuilt package the plain one is installed with its dependencies', async (t) => {
@@ -427,7 +431,7 @@ test('without a usable prebuilt package the plain one is installed with its depe
     assert.ok(!existsSync(join(f.program, 'node_modules')), label);
     assert.ok(!existsSync(join(f.program, 'prebuilt.json')), label);
     assert.ok(
-      f.states.some((state) => state.detail === '安装依赖'),
+      f.states.some((state) => zhOf(state.detail ?? '') === '安装依赖'),
       label,
     );
   }

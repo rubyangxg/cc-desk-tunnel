@@ -84,7 +84,18 @@ test('official subscription: account metrics, Windows execution, running input, 
         entry[1] !== undefined && entry[0] !== 'ELECTRON_RUN_AS_NODE',
     ),
   );
-  const app = await _electron.launch({ args: [resolve('apps/desktop'), '--smoke-test'], env });
+  const profile = resolve('.local/ui-test/profile-native');
+  const start = (fresh = false) =>
+    _electron.launch({
+      args: [
+        resolve('apps/desktop'),
+        '--smoke-test',
+        '--lang=zh-CN',
+        ...connectionArgs(profile, fresh),
+      ],
+      env,
+    });
+  let app = await start(true);
   const errors: string[] = [];
   try {
     await app.evaluate(({ dialog }, path) => {

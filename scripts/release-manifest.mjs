@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 // Describes the files of a release, which the `package` workflow has gathered in one directory: release.json
 // is what programs read, SHA256SUMS the same hashes for `sha256sum -c`. A release has exactly the files
-// selected by its target; one missing or one too many stops it.
+// selected by its target, plus the scripts that install the server and ccdt (the README's one-line
+// installs fetch them from the newest release, so that a script always matches the release it installs);
+// one missing or one too many stops it.
 const root = fileURLToPath(new URL('..', import.meta.url));
 const directory = resolve(process.argv[2] ?? 'artifacts/release');
 const version = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version;
@@ -23,6 +25,7 @@ export const releaseFiles = (version, target = 'windows-server', android = false
   files.push(`ccdt-${version}-windows-x64.zip`);
   if (target === 'all') files.push(`CC-Desk-Tunnel-${version}-linux-amd64.deb`);
   if (android) files.push(`CC-Desk-Tunnel-${version}-android.apk`);
+  files.push('install.sh', 'install-ccdt.sh', 'install-ccdt.ps1');
   return files;
 };
 

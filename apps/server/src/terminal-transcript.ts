@@ -7,9 +7,13 @@ import type {
   NativeMetrics,
   TerminalActivity,
 } from '@cc-desk-tunnel/protocol';
+import { phrase } from '@cc-desk-tunnel/i18n';
 import { ClaudeStream, printed } from './claude-stream.ts';
 import { cacheTtl } from './idle-compaction.ts';
 import { settingsPath as userSettingsPath } from './native-settings.ts';
+import { withAutoMode } from './auto-mode.ts';
+import type { AutoModeRules } from './auto-mode.ts';
+import { removalHookCommand } from './removal-hook.ts';
 
 // Fields the CLI's record keeps beside the message, which `getSessionMessages` passes through. `compact` is what the
 // boundary before a compaction's summary says of it, which only the record itself has (see `terminalRecord`).
@@ -97,7 +101,9 @@ export class TerminalTranscript {
         else if (command && !LEAVING.has(command.split(' ')[0]))
           this.emit({
             type: 'native.notice',
-            text: `在终端里执行了 ${command}${plain(output) ? `：${plain(output)}` : ''}`,
+            text: plain(output)
+              ? phrase('service:notice.terminalCommandOutput', { command, output: plain(output) })
+              : phrase('service:notice.terminalCommand', { command }),
           });
         continue;
       }
@@ -194,26 +200,12 @@ export function terminalEvents(
 // it goes, part by part, without reading the whole record anew each time; what the record holds is read whole again
 // as the turn ends, which also tells a rewind (see `importTerminal`).
 export function terminalRecord(path: string, offset: number) {
-  let size: number;
-  try {
-    size = statSync(path).size;
-  } catch {
-    return { messages: [], offset };
-  }
   // The record was written anew, as by a rewind: what it holds now is read as the turn ends.
-  if (size < offset) return { messages: [], offset: size };
-  if (size === offset) return { messages: [], offset };
-  const buffer = Buffer.alloc(size - offset);
-  const file = openSync(path, 'r');
-  try {
-    readSync(file, buffer, 0, buffer.length, offset);
-  } finally {
-    closeSync(file);
-  }
-  const end = buffer.lastIndexOf(10) + 1;
+  const { lines, next } = appended(path, offset);
   const boundaries = new Map<string, Entry['compact']>();
   const messages: SessionMessage[] = [];
-  for (const line of buffer.subarray(0, end).toString('utf8').split('\n')) {
+  const handed = new Set<string>();
+  for (const line of lines) {
     let raw: Record<string, unknown>;
     try {
       raw = JSON.parse(line);
@@ -222,6 +214,11 @@ export function terminalRecord(path: string, offset: number) {
     }
     if (raw?.type === 'system' && raw.subtype === 'compact_boundary')
       boundaries.set(String(raw.uuid), raw.compactMetadata as Entry['compact']);
+    const queued = queuedPrompt(raw);
+    if (queued && !handed.has(queued.uuid)) {
+      handed.add(queued.uuid);
+      messages.push(queued);
+    }
     if ((raw?.type !== 'user' && raw?.type !== 'assistant') || raw.isSidechain) continue;
     if (typeof raw.uuid !== 'string') continue;
     messages.push({
@@ -238,7 +235,60 @@ export function terminalRecord(path: string, offset: number) {
       ...(raw.origin ? { origin: raw.origin } : {}),
     } as unknown as SessionMessage);
   }
-  return { messages, offset: offset + end };
+  return { messages, offset: next };
+}
+
+// The whole lines a file gained since `offset`, and where the next read starts. Only what was added is read: a file
+// a terminal keeps adding to grows as long as it is open, and is read each time it does. A file shorter than
+// `offset` was written anew; the next read starts from its end.
+function appended(path: string, offset: number) {
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch {
+    return { lines: [], next: offset };
+  }
+  if (size <= offset) return { lines: [], next: size };
+  const buffer = Buffer.alloc(size - offset);
+  const file = openSync(path, 'r');
+  try {
+    readSync(file, buffer, 0, buffer.length, offset);
+  } finally {
+    closeSync(file);
+  }
+  const end = buffer.lastIndexOf(10) + 1;
+  return { lines: buffer.subarray(0, end).toString('utf8').split('\n'), next: offset + end };
+}
+
+// A prompt typed while the CLI is working, which it hands to the model within the turn, between a tool's result and
+// the next request. The record keeps it as an attachment rather than as a prompt; `getSessionMessages` gives it as one,
+// under the ID of what was typed (SDK 0.3.321), and so is it read here: where it was handed over, as the turn goes,
+// and not again when the record is read whole as the turn ends. Others than the user's own, such as a task's report,
+// say where they came from, and are not shown (see `TerminalTranscript`).
+function queuedPrompt(raw: Record<string, unknown> | null) {
+  const attachment = raw?.attachment as Record<string, unknown> | null | undefined;
+  if (raw?.type !== 'attachment' || raw.isSidechain || attachment?.type !== 'queued_command')
+    return;
+  const { prompt, source_uuid: source, origin, commandMode } = attachment;
+  // One forwarded on from elsewhere stays an attachment.
+  if ((typeof prompt !== 'string' && !Array.isArray(prompt)) || attachment.forwardedIntent) return;
+  const uuid = typeof source === 'string' && source ? source : raw.uuid;
+  if (typeof uuid !== 'string') return;
+  const kind = (origin as { kind?: unknown } | null | undefined)?.kind;
+  return {
+    type: 'user',
+    uuid,
+    session_id: String(raw.sessionId ?? ''),
+    message: { role: 'user', content: prompt },
+    parent_tool_use_id: null,
+    timestamp: raw.timestamp,
+    ...(attachment.isMeta ? { is_meta: true } : {}),
+    ...(typeof kind === 'string'
+      ? { origin }
+      : commandMode === 'task-notification'
+        ? { origin: { kind: 'task-notification' } }
+        : {}),
+  } as unknown as SessionMessage;
 }
 
 // How full the context window is, as the CLI last showed it in its status line (CLI 2.1.293): the tokens the last
@@ -299,8 +349,12 @@ export function terminalSettings(
   statusPath?: string,
   ownSettingsPath = userSettingsPath(),
   idle?: IdleCompaction,
+  rules?: AutoModeRules,
+  // The session's project on one of the user's computers, which a removal there may not take either.
+  devicePath?: string,
 ) {
-  const settings = settingsPath ? JSON.parse(readFileSync(settingsPath, 'utf8')) : {};
+  const read = settingsPath ? JSON.parse(readFileSync(settingsPath, 'utf8')) : {};
+  const settings = rules ? withAutoMode(read, rules) : read;
   const hooks = settings.hooks && typeof settings.hooks === 'object' ? settings.hooks : {};
   const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
   for (const name of HOOKED)
@@ -308,6 +362,14 @@ export function terminalSettings(
       ...(Array.isArray(hooks[name]) ? hooks[name] : []),
       { hooks: [{ type: 'command', command: `{ cat; echo; } >> ${quote(hooksPath)}` }] },
     ];
+  // The CLI asks about a removal on one of the user's computers as it does about one here (removal-hook.ts).
+  hooks.PreToolUse = [
+    ...(Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : []),
+    {
+      matcher: 'Bash|Monitor',
+      hooks: [{ type: 'command', command: removalHookCommand(devicePath) }],
+    },
+  ];
   let statusLine = settings.statusLine;
   if (statusPath) {
     const own = [settings.statusLine, userStatusLine(ownSettingsPath)].find(
@@ -325,9 +387,20 @@ export function terminalSettings(
       CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: String(idle.minTokens),
     },
   };
-  writeFileSync(path, JSON.stringify({ ...settings, hooks, statusLine, ...idleSettings }), {
-    mode: 0o600,
-  });
+  // `disableAllHooks` in the user's settings, which Claude can write too, would turn off the hooks and the status line
+  // the terminal relies on: what ccdt shows of the CLI, and the removal check. These settings outrank the user's, so a
+  // terminal runs the user's own hooks as well, whatever theirs say.
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...settings,
+      hooks,
+      statusLine,
+      ...idleSettings,
+      disableAllHooks: false,
+    }),
+    { mode: 0o600 },
+  );
 }
 function userStatusLine(path: string) {
   try {
@@ -343,29 +416,19 @@ export type TerminalHook = {
   transcript_path?: unknown;
   notification_type?: unknown;
 };
-// The hooks written since `offset`, up to the last whole line, and where the next read starts.
+// The hooks written since `offset`, up to the last whole line, and where the next read starts. A tool's hook carries
+// what the tool was given and what it returned, so the file grows with every command the terminal runs.
 export function terminalHooks(hooksPath: string, offset = 0) {
-  let buffer: Buffer;
-  try {
-    buffer = readFileSync(hooksPath);
-  } catch {
-    return { hooks: [], offset };
-  }
-  const end = buffer.lastIndexOf(10) + 1;
-  if (end <= offset) return { hooks: [], offset };
-  const hooks = buffer
-    .subarray(offset, end)
-    .toString('utf8')
-    .split('\n')
-    .flatMap((line): TerminalHook[] => {
-      try {
-        const hook: unknown = JSON.parse(line);
-        return hook && typeof hook === 'object' ? [hook] : [];
-      } catch {
-        return [];
-      }
-    });
-  return { hooks, offset: end };
+  const { lines, next } = appended(hooksPath, offset);
+  const hooks = lines.flatMap((line): TerminalHook[] => {
+    try {
+      const hook: unknown = JSON.parse(line);
+      return hook && typeof hook === 'object' ? [hook] : [];
+    } catch {
+      return [];
+    }
+  });
+  return { hooks, offset: next };
 }
 
 // What a hook says the CLI is doing: working on a prompt, waiting for the user to allow a tool or answer it, or done

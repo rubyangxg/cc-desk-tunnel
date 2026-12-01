@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { t as i18nT } from '../src/i18n.ts';
 import { PROTOCOL_VERSION } from '@cc-desk-tunnel/protocol';
 import { ProxyClient, RequestInterruptedError } from '../src/client.ts';
 
@@ -44,6 +45,7 @@ async function fixture(t) {
   const ready = (sessions = []) =>
     sockets.at(-1).message({
       type: 'ready',
+      serverDeviceId: randomUUID(),
       protocolVersion: PROTOCOL_VERSION,
       version: '0.4.17',
       connectionId: randomUUID(),
@@ -68,7 +70,7 @@ test('a restarted service is retried with bounded backoff, fresh bridges and no 
   f.sockets.at(-1).close();
   assert.equal(f.client.state.status, 'reconnecting');
   assert.equal(f.client.state.update.state, 'restarting');
-  assert.equal(f.client.state.error, null);
+  assert.equal(f.client.state.error, i18nT('connection:serviceRestarting', { version: '0.4.17' }));
   for (const [index, delay] of [1000, 2000, 4000, 8000, 10000, 10000].entries()) {
     assert.equal(f.client.state.retry.nextAt - Date.now(), delay);
     await f.advance(delay - 1);

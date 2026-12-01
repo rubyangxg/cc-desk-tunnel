@@ -14,6 +14,7 @@ import {
 import type { Handoff } from './accountPool.ts';
 import { isHere } from './device.ts';
 import { transcript } from './transcript.ts';
+import { t } from './i18n.ts';
 import type { Session } from '@cc-desk-tunnel/protocol';
 import { projectOf } from '@cc-desk-tunnel/protocol';
 import {
@@ -907,7 +908,7 @@ export function usePoolRotation(options: {
           (event.payload.code === 'quota_five_hour' || event.payload.code === 'quota_weekly'),
       );
       if (!rejection || Date.parse(rejection.createdAt) < mountedAt.current) continue;
-      if (transcript(events).some((item) => item.kind === 'tool' && !item.resolved)) continue;
+      if (transcript(events, t).some((item) => item.kind === 'tool' && !item.resolved)) continue;
       cancelledRuns.current.add(run.id);
       setNotice('当前账号额度已耗尽，正在结束额度等待，随后切换账号…');
       void client

@@ -7,6 +7,7 @@ import type {
   SessionEvent,
 } from '@cc-desk-tunnel/protocol';
 import type { ConnectionProfile } from './connections.ts';
+import { t } from './i18n.ts';
 import { transcript } from './transcript.ts';
 import type { SharedHistory } from './sharedHistory.ts';
 
@@ -192,7 +193,7 @@ export function handoffFor(
   source: string,
   attempted: string[],
 ): Handoff {
-  const items = transcript(events).filter((item) => item.kind !== 'thinking');
+  const items = transcript(events, t).filter((item) => item.kind !== 'thinking');
   const lastQuestion = items.findLast((item) => item.kind === 'user' && !item.continued);
   const recent = items
     .map((item) =>

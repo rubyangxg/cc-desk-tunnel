@@ -20,7 +20,7 @@ const session = (title: string, activeRun: Session['activeRun'] = null): Session
 const run = { id: randomUUID(), connectionId: randomUUID(), status: 'running' as const };
 
 // A service of `version` that offers 9.9.9, with these sessions; what it was asked to install is kept.
-async function connect(page: Page, version: string, sessions: Session[]) {
+async function offerUpdate(page: Page, version: string, sessions: Session[]) {
   const installs: { force?: boolean }[] = [];
   await page.routeWebSocket('ws://127.0.0.1:18898/ws', (route) => {
     const send = (value: unknown) => route.send(JSON.stringify(value));
@@ -31,6 +31,7 @@ async function connect(page: Page, version: string, sessions: Session[]) {
         return send({
           type: 'ready',
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version,
           connectionId: randomUUID(),
           adapter: 'claude-code',
@@ -42,6 +43,11 @@ async function connect(page: Page, version: string, sessions: Session[]) {
       send({ type: 'response', requestId: message.requestId, ok: true });
     });
   });
+  return installs;
+}
+
+async function connect(page: Page, version: string, sessions: Session[]) {
+  const installs = await offerUpdate(page, version, sessions);
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18898/ws');
   await page

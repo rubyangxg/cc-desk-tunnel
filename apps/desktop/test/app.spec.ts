@@ -50,17 +50,14 @@ test('desktop login, chat, allow/deny, stop, errors and delete', async ({ page }
   await page.screenshot({ path: resolve(screenshots, 'desktop-approval.png') });
   await page.getByRole('button', { name: '允许', exact: true }).click();
   await settled(page);
-  await expandActivity(page);
+  await expandActivity(page, page.locator('.tool-output').first());
   await expect(page.locator('.tool-output').first()).toContainText('未执行真实命令');
   await send(page, '拒绝测试', 'tool');
   await expect(page.getByRole('button', { name: '拒绝', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '拒绝', exact: true }).click();
   await settled(page);
-  // The refused tool's row may arrive after the run has settled; expand again until it shows.
-  await expect(async () => {
-    await expandActivity(page);
-    await expect(page.locator('.tool-output').last()).toContainText('用户拒绝', { timeout: 1000 });
-  }).toPass();
+  // The refused tool's row may arrive after the run has settled.
+  await expandActivity(page, page.locator('.tool-output').filter({ hasText: '用户拒绝' }));
   await send(page, '停止测试');
   await page.getByRole('button', { name: '停止运行', exact: true }).click();
   await expect(page.getByText('用户停止', { exact: true })).toBeVisible();
@@ -101,8 +98,7 @@ test('narrow screen, safe Markdown, switching and cancellation while awaiting ap
   await send(page, '```html\n<script>window.untrusted = true</script>\n```');
   await settled(page);
   expect(await page.evaluate(() => 'untrusted' in window)).toBe(false);
-  await expandActivity(page);
-  await expect(page.locator('.message.assistant pre')).toBeVisible();
+  await expandActivity(page, page.locator('.message.assistant pre'));
   // Formulas in either notation are typeset, a dollar in code and the dollars of prices are left alone (they
   // would otherwise make a fourth formula), and a drawing is shown as an
   // image, which runs nothing.
@@ -111,8 +107,8 @@ test('narrow screen, safe Markdown, switching and cancellation while awaiting ap
     '行内 $a^2+b^2$ 与 \\(c^2\\)，价格 `$5 \\(x\\)`，这件 $5，苹果 $5，香蕉 $8：\n\n\\[\nE=mc^2\n\\]\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><script>window.untrusted = true</script><circle cx="20" cy="20" r="18"/></svg>\n```',
   );
   await settled(page);
-  await expandActivity(page);
   const typeset = page.locator('.transcript');
+  await expandActivity(page, typeset.getByRole('img', { name: 'SVG 图像' }));
   await expect(typeset.locator('.katex')).toHaveCount(3);
   await expect(typeset.locator('.katex-display')).toHaveCount(1);
   await expect(typeset.locator(':not(pre) > code')).toHaveText('$5 \\(x\\)');
@@ -178,7 +174,7 @@ test('Electron loads the built UI with sandbox and closes its execution connecti
   for (const [name, value] of Object.entries(process.env))
     if (value !== undefined && name !== 'ELECTRON_RUN_AS_NODE') env[name] = value;
   const application = await _electron.launch({
-    args: [resolve('apps/desktop'), '--smoke-test'],
+    args: [resolve('apps/desktop'), '--smoke-test', '--lang=zh-CN', ...args],
     env,
   });
   let sessionTitle = '';
@@ -511,6 +507,41 @@ test('a session on another computer is listed apart, read, and taken over with a
   await expect(computer).toHaveAttribute('aria-expanded', 'false');
   await computer.click();
   await expect(row).toHaveCount(1);
+  // The first computer's project is named and removed from here, and that computer shows it, as the service keeps
+  // the projects for every computer.
+  // The heading above the row, once this window shows one: a project removed or added in the first window
+  // reaches this one a moment later.
+  const heading = async () => {
+    let index = -1;
+    await expect
+      .poll(
+        async () =>
+          (index = await row.evaluate((element) => {
+            let above = element.previousElementSibling;
+            while (above && !above.classList.contains('elsewhere-project'))
+              above = above.previousElementSibling;
+            return above ? [...document.querySelectorAll('.elsewhere-project')].indexOf(above) : -1;
+          })),
+      )
+      .toBeGreaterThanOrEqual(0);
+    return other.locator('.elsewhere-project').nth(index);
+  };
+  await (await heading()).click({ button: 'right' });
+  await other.getByRole('menuitem', { name: '修改显示名称', exact: true }).click();
+  await other.getByRole('dialog').getByLabel('显示名称').fill('远处改的名字');
+  await other.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.locator('.composer-context')).toContainText('远处改的名字');
+  await expect(await heading()).toContainText('远处改的名字');
+  await (await heading()).click({ button: 'right' });
+  await other.getByRole('menuitem', { name: '移除项目', exact: true }).click();
+  await expect(page.locator('.composer-context')).toContainText('普通会话');
+  // Under the other computer the session is a plain one now; added again there, the folder is its project anew.
+  await expect(row).toHaveCount(1);
+  await page.getByRole('button', { name: '添加项目', exact: true }).click();
+  await page.getByLabel('本机项目目录').fill('D:\\工作\\中文项目');
+  await page.getByRole('button', { name: '添加', exact: true }).click();
+  await expect(page.locator('.composer-context')).toContainText('中文项目');
+  await expect(await heading()).toContainText('中文项目');
   await row.click();
   await expect(other.getByText('第一台电脑上的话')).toBeVisible();
   const bar = other.locator('.elsewhere-bar');
@@ -625,6 +656,12 @@ test('usage log: period-independent totals, chart hover, model filter and table'
   await expect(pager).toContainText('/ 3 页');
   await expect(pager).toContainText('共 123 条');
   await expect(page.locator('.usage-log tbody tr')).toHaveCount(50);
+  // A long page scrolls under its heading, which keeps its height rather than letting its title run over the rows.
+  expect(
+    await page
+      .locator('.account-heading')
+      .evaluate((heading) => heading.scrollHeight <= heading.clientHeight),
+  ).toBe(true);
   await expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled();
   await pager.getByRole('button', { name: '下一页' }).click();
   await expect(pager.getByLabel('页码')).toHaveValue('2');
@@ -656,7 +693,7 @@ test('Electron remembers the sign-in, connects on the next launch and stays in t
   rmSync(profile, { recursive: true, force: true });
   const launch = () =>
     _electron.launch({
-      args: [resolve('apps/desktop'), '--smoke-test', `--user-data-dir=${profile}`],
+      args: [resolve('apps/desktop'), '--smoke-test', '--lang=zh-CN', ...connectionArgs(profile)],
       env,
     });
   let application = await launch();

@@ -1,19 +1,30 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 
+// A request to the main process. Electron puts "Error invoking remote method '…': Error: " before what a
+// failure says; the page gets the words alone.
+const invoke = (...args) =>
+  ipcRenderer.invoke(...args).catch((error) => {
+    throw new Error(
+      String(error?.message ?? error).replace(
+        /^Error invoking remote method '[^']+': (?:\w*Error: )?/,
+        '',
+      ),
+    );
+  });
+
 const filesFor = (profileId = 'default') => ({
-  list: (target, directory) => ipcRenderer.invoke('panel:list', target, directory, profileId),
-  home: (target) => ipcRenderer.invoke('panel:home', target, profileId),
-  chooseFolder: () => ipcRenderer.invoke('panel:choose-folder'),
-  stat: (target, file) => ipcRenderer.invoke('panel:stat', target, file, profileId),
-  read: (target, file, limit) => ipcRenderer.invoke('panel:read', target, file, limit, profileId),
-  mkdir: (target, directory) => ipcRenderer.invoke('panel:mkdir', target, directory, profileId),
-  rename: (target, from, to) => ipcRenderer.invoke('panel:rename', target, from, to, profileId),
-  remove: (target, files) => ipcRenderer.invoke('panel:remove', target, files, profileId),
-  exists: (target, directory, names) =>
-    ipcRenderer.invoke('panel:exists', target, directory, names, profileId),
-  transfer: (id, request) => ipcRenderer.invoke('panel:transfer', id, request, profileId),
-  cancel: (id) => ipcRenderer.invoke('panel:cancel', id, profileId),
-  changes: (directory) => ipcRenderer.invoke('panel:changes', directory),
+  list: (target, directory) => invoke('panel:list', target, directory, profileId),
+  home: (target) => invoke('panel:home', target, profileId),
+  chooseFolder: () => invoke('panel:choose-folder'),
+  stat: (target, file) => invoke('panel:stat', target, file, profileId),
+  read: (target, file, limit) => invoke('panel:read', target, file, limit, profileId),
+  mkdir: (target, directory) => invoke('panel:mkdir', target, directory, profileId),
+  rename: (target, from, to) => invoke('panel:rename', target, from, to, profileId),
+  remove: (target, files) => invoke('panel:remove', target, files, profileId),
+  exists: (target, directory, names) => invoke('panel:exists', target, directory, names, profileId),
+  transfer: (id, request) => invoke('panel:transfer', id, request, profileId),
+  cancel: (id) => invoke('panel:cancel', id, profileId),
+  changes: (directory) => invoke('panel:changes', directory),
   drag: (file) => ipcRenderer.send('panel:drag', file),
   onProgress: (callback) => {
     const listener = (_event, id, report, source = 'default') => {
@@ -28,57 +39,59 @@ contextBridge.exposeInMainWorld('desktop', {
   platform: process.platform,
   // Read once, before the page draws: see `boot` in main.cjs.
   boot: ipcRenderer.sendSync('boot'),
-  saveShared: (key, value) => ipcRenderer.invoke('shared:save', key, value),
-  legacyProjects: (profileId, historyId) =>
-    ipcRenderer.invoke('projects:legacy', profileId, historyId),
+  saveShared: (key, value) => invoke('shared:save', key, value),
+  legacyProjects: (profileId, historyId) => invoke('projects:legacy', profileId, historyId),
   legacyProjectsMoved: (profileId, historyId, key) =>
-    ipcRenderer.invoke('projects:moved', profileId, historyId, key),
+    invoke('projects:moved', profileId, historyId, key),
   onSharedChanged: (callback) => {
     const listener = (_event, key, value) => callback(key, value);
     ipcRenderer.on('shared:changed', listener);
     return () => ipcRenderer.removeListener('shared:changed', listener);
   },
-  setBusy: (runs, profileId) => ipcRenderer.invoke('busy:set', runs, profileId),
-  connections: () => ipcRenderer.invoke('connections:list'),
-  createConnection: (name) => ipcRenderer.invoke('connections:create', name),
-  openConnection: (id) => ipcRenderer.invoke('connections:open', id),
-  renameConnection: (id, name) => ipcRenderer.invoke('connections:rename', id, name),
-  removeConnection: (id) => ipcRenderer.invoke('connections:remove', id),
-  chooseProject: () => ipcRenderer.invoke('project:choose'),
-  asOnDisk: (path) => ipcRenderer.invoke('project:spelling', path),
-  foldersExist: (folders) => ipcRenderer.invoke('folders:exist', folders),
-  chooseFiles: () => ipcRenderer.invoke('files:choose'),
-  loadSharedDocument: () => ipcRenderer.invoke('document:load'),
-  saveSharedDocument: (text, version) => ipcRenderer.invoke('document:save', text, version),
-  importSharedDocument: () => ipcRenderer.invoke('document:import'),
+  setBusy: (runs, profileId) => invoke('busy:set', runs, profileId),
+  connections: () => invoke('connections:list'),
+  createConnection: (name) => invoke('connections:create', name),
+  openConnection: (id) => invoke('connections:open', id),
+  renameConnection: (id, name) => invoke('connections:rename', id, name),
+  removeConnection: (id) => invoke('connections:remove', id),
+  chooseProject: () => invoke('project:choose'),
+  asOnDisk: (path) => invoke('project:spelling', path),
+  foldersExist: (folders) => invoke('folders:exist', folders),
+  chooseFiles: () => invoke('files:choose'),
+  loadSharedDocument: () => invoke('document:load'),
+  saveSharedDocument: (text, version) => invoke('document:save', text, version),
+  importSharedDocument: () => invoke('document:import'),
   pathForFile: (file) => webUtils.getPathForFile(file),
-  saveFile: (name, text) => ipcRenderer.invoke('file:save', name, text),
-  saveImage: (type, bytes) => ipcRenderer.invoke('image:save', type, bytes),
-  openFolder: (directory) => ipcRenderer.invoke('folder:open', directory),
-  openLogs: () => ipcRenderer.invoke('log:open'),
-  openDevTools: () => ipcRenderer.invoke('devtools:open'),
-  gitBranch: (directory) => ipcRenderer.invoke('git:branch', directory),
+  saveFile: (name, text) => invoke('file:save', name, text),
+  saveImage: (type, bytes) => invoke('image:save', type, bytes),
+  openFolder: (directory) => invoke('folder:open', directory),
+  openLogs: () => invoke('log:open'),
+  openDevTools: () => invoke('devtools:open'),
+  gitBranch: (directory) => invoke('git:branch', directory),
   files: filesFor(),
   filesFor,
-  copyText: (text) => ipcRenderer.invoke('clipboard:write', text),
-  openExternal: (url) => ipcRenderer.invoke('external:open', url),
-  openWeb: (url) => ipcRenderer.invoke('web:open', url),
-  openLink: (url) => ipcRenderer.invoke('link:open', url),
-  inspectPath: (path) => ipcRenderer.invoke('path:inspect', path),
-  actOnPath: (action, path, options) => ipcRenderer.invoke('path:act', action, path, options),
-  workspaceRoots: () => ipcRenderer.invoke('workspace:roots'),
-  chooseWorkspace: (reset) => ipcRenderer.invoke('workspace:choose', reset),
-  createWorkspace: () => ipcRenderer.invoke('workspace:create'),
-  removeWorkspace: (directory) => ipcRenderer.invoke('workspace:remove', directory),
-  loadProfiles: () => ipcRenderer.invoke('profiles:load'),
-  saveProfiles: (profiles) => ipcRenderer.invoke('profiles:save', profiles),
-  profilePool: (id, command) => ipcRenderer.invoke('profiles:pool', id, command),
-  probeQuota: (id) => ipcRenderer.invoke('profiles:quota', id),
-  profileSessions: (id) => ipcRenderer.invoke('profiles:sessions', id),
-  loadDrafts: (id) => ipcRenderer.invoke('drafts:load', id),
-  saveDrafts: (drafts, id) => ipcRenderer.invoke('drafts:save', drafts, id),
-  loadSchedules: (initial, id) => ipcRenderer.invoke('schedules:load', initial, id),
-  saveSchedules: (text, id) => ipcRenderer.invoke('schedules:save', text, id),
+  copyText: (text) => invoke('clipboard:write', text),
+  openExternal: (url) => invoke('external:open', url),
+  openWeb: (url) => invoke('web:open', url),
+  openLink: (url) => invoke('link:open', url),
+  inspectPath: (path) => invoke('path:inspect', path),
+  actOnPath: (action, path, options) => invoke('path:act', action, path, options),
+  workspaceRoots: () => invoke('workspace:roots'),
+  chooseWorkspace: (reset) => invoke('workspace:choose', reset),
+  createWorkspace: () => invoke('workspace:create'),
+  removeWorkspace: (directory) => invoke('workspace:remove', directory),
+  loadProfiles: () => invoke('profiles:load'),
+  saveProfiles: (profiles) => invoke('profiles:save', profiles),
+  profilePool: (id, command) => invoke('profiles:pool', id, command),
+  probeQuota: (id) => invoke('profiles:quota', id),
+  profileSessions: (id) => invoke('profiles:sessions', id),
+  loadLogin: () => invoke('login:load'),
+  saveLogin: (login) => invoke('login:save', login),
+  signOut: (error) => invoke('login:leave', error),
+  loadDrafts: (id) => invoke('drafts:load', id),
+  saveDrafts: (drafts, id) => invoke('drafts:save', drafts, id),
+  loadSchedules: (initial, id) => invoke('schedules:load', initial, id),
+  saveSchedules: (text, id) => invoke('schedules:save', text, id),
   onSchedulesChanged: (callback, id = 'default') => {
     const listener = (_event, text, scope) => {
       if (scope === id) callback(text);
@@ -86,9 +99,20 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('schedules:changed', listener);
     return () => ipcRenderer.removeListener('schedules:changed', listener);
   },
-  windowSettings: () => ipcRenderer.invoke('window:settings'),
-  setWindowSettings: (values) => ipcRenderer.invoke('window:settings:set', values),
-  notify: (notice) => ipcRenderer.invoke('notify:show', notice),
+  forwards: {
+    load: (url) => invoke('forwards:load', url),
+    enable: (on) => invoke('forwards:enable', on),
+    save: (url, forward) => invoke('forwards:save', url, forward),
+    remove: (url, id) => invoke('forwards:remove', url, id),
+    onChanged: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('forwards:changed', listener);
+      return () => ipcRenderer.removeListener('forwards:changed', listener);
+    },
+  },
+  windowSettings: () => invoke('window:settings'),
+  setWindowSettings: (values) => invoke('window:settings:set', values),
+  notify: (notice) => invoke('notify:show', notice),
   onNotifyClicked: (callback, id = 'default') => {
     const listener = (_event, sessionId, scope) => {
       if (scope === id) callback(sessionId);
@@ -98,27 +122,27 @@ contextBridge.exposeInMainWorld('desktop', {
   },
   zoom: (direction) =>
     webFrame.setZoomLevel(direction ? webFrame.getZoomLevel() + Math.sign(direction) * 0.5 : 0),
-  quit: (all) => ipcRenderer.invoke('app:quit', all),
-  version: () => ipcRenderer.invoke('app:version'),
-  releaseNotes: (version) => ipcRenderer.invoke('release:notes', version),
-  device: () => ipcRenderer.invoke('device:get'),
-  installUpdate: (version, profileId) => ipcRenderer.invoke('update:install', version, profileId),
-  cancelUpdate: (profileId) => ipcRenderer.invoke('update:cancel', profileId),
-  probeService: (config) => ipcRenderer.invoke('service:probe', config),
+  quit: (all) => invoke('app:quit', all),
+  version: () => invoke('app:version'),
+  releaseNotes: (version) => invoke('release:notes', version),
+  device: () => invoke('device:get'),
+  installUpdate: (version, profileId) => invoke('update:install', version, profileId),
+  cancelUpdate: (profileId) => invoke('update:cancel', profileId),
+  probeService: (config) => invoke('service:probe', config),
   onUpdateProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on('update:progress', listener);
     return () => ipcRenderer.removeListener('update:progress', listener);
   },
-  upgradeService: (config) => ipcRenderer.invoke('service:upgrade', config),
-  openInCcdt: (request) => ipcRenderer.invoke('ccdt:open', request),
+  upgradeService: (config) => invoke('service:upgrade', config),
+  openInCcdt: (request) => invoke('ccdt:open', request),
   onServiceUpgrade: (callback) => {
     const listener = (_event, update) => callback(update);
     ipcRenderer.on('service:upgrade-progress', listener);
     return () => ipcRenderer.removeListener('service:upgrade-progress', listener);
   },
-  connectProxy: (config) => ipcRenderer.invoke('proxy:connect', config),
-  disconnectProxy: (profileId) => ipcRenderer.invoke('proxy:disconnect', profileId),
+  connectProxy: (config) => invoke('proxy:connect', config),
+  disconnectProxy: (profileId) => invoke('proxy:disconnect', profileId),
   onProxyClosed: (callback) => {
     const listener = (_event, profileId) => callback(profileId);
     ipcRenderer.on('proxy:closed', listener);
@@ -127,10 +151,24 @@ contextBridge.exposeInMainWorld('desktop', {
 });
 // Kept apart from `desktop`: the replies' translation, with the user's own API (see translation.cjs in main).
 contextBridge.exposeInMainWorld('translator', {
-  settings: () => ipcRenderer.invoke('translation:settings'),
-  save: (change) => ipcRenderer.invoke('translation:save', change),
-  models: (draft) => ipcRenderer.invoke('translation:models', draft),
-  test: (draft) => ipcRenderer.invoke('translation:test', draft),
-  cached: (text) => ipcRenderer.invoke('translation:cached', text),
-  translate: (text) => ipcRenderer.invoke('translation:translate', text),
+  settings: () => invoke('translation:settings'),
+  save: (change) => invoke('translation:save', change),
+  models: (draft) => invoke('translation:models', draft),
+  test: (draft) => invoke('translation:test', draft),
+  cached: (text) => invoke('translation:cached', text),
+  translate: (text) => invoke('translation:translate', text),
+});
+
+// The update helper receives a receipt only after React has rendered the first application screen.
+window.addEventListener('DOMContentLoaded', () => {
+  const root = document.getElementById('root');
+  if (!root) return;
+  const announce = () => {
+    if (!root.firstElementChild) return;
+    observer.disconnect();
+    ipcRenderer.send('update:ready');
+  };
+  const observer = new MutationObserver(announce);
+  observer.observe(root, { childList: true });
+  announce();
 });

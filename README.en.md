@@ -60,14 +60,23 @@ This repository publishes all of its own client, server, build and deployment so
 
 | | |
 | --- | --- |
-| **Projects and sessions** | Grouped by Windows folder; create, rename, delete, search, fork; edit and resend any of your own messages |
-| **The conversation** | Streaming replies, thinking summaries, tool calls with their input and results; add messages during a run, stop at any time |
-| **Native controls** | Model, reasoning effort, approval mode, context usage and manual compaction, common Claude Code settings; one click opens the session in the terminal client `ccdt` when you need it |
-| **Terminal client** | `ccdt` opens the official Claude Code in your own terminal, sharing sessions, context and usage statistics with the desktop client |
-| **Account and usage** | Sign the server's Claude account in or out from the client; see quota, reset times and usage statistics |
-| **Scheduled tasks** | Send a prepared prompt to a session, or a new one, at a set time; Claude can set these up for you |
-| **Convenience** | Runs in the tray, remembers the sign-in, keeps unsent text per session |
-| **One-click upgrades** | The service follows the release page; upgrade service and client from the client, without logging in to the server |
+| 🖥️ **Several computers** | Projects and sessions of every computer in one list, offline ones included; start a session on another online computer or move one there; a session reaches your other online computers by name; `ccdt online` keeps a machine without a desktop online; forward a service on a computer (such as a dev server) for Claude on the server to use |
+| 🗂️ **Projects and sessions** | Projects are registered on the server and shared by every client; rename or remove them; create, search, fork, export to Markdown; edit and resend any of your own messages |
+| 💬 **The conversation** | Streaming replies, thinking summaries, tool calls with their input and results; add messages during a run, stop at any time; plans shown as documents you can edit before they run |
+| 🎛️ **Native controls** | Model, reasoning effort, approval mode, context usage and manual compaction, common Claude Code settings; open the current session in `ccdt` with one click |
+| ⌨️ **Terminal client** | `ccdt` opens the official Claude Code in your own terminal, sharing sessions, context and usage statistics with the desktop client; it uses less of the 5-hour quota (see [Your account](docs/account.en.md)) |
+| 🤖 **Working with other agents** | Other agents and scripts hand out and follow tasks and answer approvals through `ccdt -p`, editors connect through `ccdt acp`; Claude can also run command-line agents on your computers |
+| 📂 **File panel** | Browse the files of this computer, the server and other online computers: preview, upload and download, copy and paste between them |
+| 📱 **Browser and phone** | Optional: work on sessions of online computers, start sessions in their existing projects, or start plain sessions that run on the server; install it as an app on a phone; adds no port or container |
+| 📊 **Account and usage** | Sign the server's Claude account in or out from the client; see quota, reset times and usage statistics; compact automatically before the prompt cache expires |
+| ⏰ **Scheduled tasks** | The client sends a prepared prompt to a session, or a new one, at a set time; Claude can set these up for you |
+| ⬆️ **Upgrades and backups** | Upgrade the server and the Windows client with one click in the client, without logging in to the server machine; back up and restore the server with one command |
+| 🧩 **Convenience** | Runs in the tray, remembers the sign-in, keeps unsent text per session |
+| 🌐 **Languages** | Simplified Chinese and English, following the system or chosen in the settings; the whole help and `ccdt` speak both |
+| 👥 **Account pool (personal)** | Multiple Claude accounts on one service, quota-based rotation, manual switch, and deleting an account while keeping session history; cross-service handoff and queue recovery |
+| 🔗 **Several services (personal)** | Keep several service connections in one window and schedule across them by quota; credentials and tasks stay isolated per connection |
+| 🈯 **Reply translation (personal)** | Translate replies side by side with your own OpenAI-compatible API |
+| 📱 **Android client (personal)** | View sessions on several servers, send messages and approve remotely; see the Chinese [Android guide](docs/android.md) |
 
 ## Quick start
 
@@ -80,10 +89,13 @@ You need a Linux server with a public IP or domain name (x86_64, or arm64 as exp
 On the server:
 
 ```sh
-sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/rubyangxg/cc-desk-tunnel/personal/deploy/install.sh)"
+sudo env CC_DESK_TUNNEL_LANG=en bash -c "$(curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install.sh)"
 ```
 
-The script:
+`CC_DESK_TUNNEL_LANG=en` has the script, and the `cc-desk-tunnel` command it leaves, speak English (Chinese without it); later commands keep it. Press Enter through the questions. At the end it prints what the client needs — **service address, certificate fingerprint, service token** — and the port to open in the firewall (TCP 8787 by default, the only one). From then on, the client's Settings → About and updates upgrades the service too, so you rarely need the server again.
+
+<details>
+<summary>What the script does · everyday commands</summary>
 
 1. Checks for Docker, Docker Compose and a few tools. If something is missing it tells you the command to install it; it does not install system software itself.
 2. Downloads the newest server archive from this repository's releases, verifies it and unpacks it to `/opt/cc-desk-tunnel`.
@@ -111,7 +123,24 @@ Expect a SmartScreen prompt on first run; see [Antivirus and SmartScreen](#antiv
 
 Packages for macOS and Linux are on the same releases page; see [macOS client](docs/macos.md) and [Linux client](docs/linux.md) (in Chinese). They are experimental, unsigned, and upgraded by downloading and installing the new package.
 
-If you prefer the terminal, the same page has packages of the terminal client `ccdt` for Windows, macOS and Linux, which can be installed and used on their own; see [Terminal client](docs/cli.md) (in Chinese).
+The Windows installer bundles PowerShell 7, OpenSSH and `ccdt`; nothing else is needed. Start it, enter the three values from step 1 and connect.
+
+> [!NOTE]
+> The Windows installers are not code-signed. When Windows shows "Windows protected your PC" on first run, choose "More info → Run anyway"; if security software blocks a bundled component, verify before allowing it, see [Antivirus and SmartScreen](docs/troubleshooting.en.md#antivirus-and-smartscreen). The macOS app has an ad hoc signature and has not been notarized by Apple. On macOS, update from the app to download, install and restart. On Linux, download and install the new package.
+
+To install `ccdt` on its own (for the current user, no administrator rights needed; then run `ccdt login`):
+
+```powershell
+# Windows (PowerShell)
+irm https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.ps1 | iex
+```
+
+```sh
+# macOS, Linux (experimental)
+curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.sh | sh
+```
+
+The script installs the newest release and checks it against `SHA256SUMS`; if the service is not on the newest release, install the same version as the service, see [Terminal client](docs/cli.md#安装) (in Chinese).
 
 ### 3. Sign in to Claude
 
@@ -120,6 +149,9 @@ Open Settings → Account and quota, sign in to your Claude account, then add a 
 ## Security
 
 **One premise: the server must be a machine you control and trust.** While you are connected, the server can run any command as your Windows user. A compromised server is a compromised PC. Do not deploy on a machine you share with others or do not know the history of.
+
+- **Other computers**: install the desktop client or `ccdt` and sign in to the same service. Their projects and sessions appear under "Other devices" in every client, and sessions can reach them by name. On a machine without a desktop, `ccdt online` keeps it online; to start it at boot, see [Staying online](docs/cli.md#保持在线) (in Chinese).
+- **Browser and phone**: turn it on in the desktop client under Settings → Browser access, then sign in at the address shown with the service token; two-step verification is recommended. The browser is not a place where commands run: it works on sessions of online computers, starts sessions in their existing projects, or starts plain sessions that run on the service. See [Browser access](docs/server-web.md) (in Chinese); leave it off when unused.
 
 ### Ports
 
@@ -135,10 +167,12 @@ Open Settings → Account and quota, sign in to your Claude account, then add a 
 
 ### Four things you must know
 
-1. **The service token is full control.** Whoever has it can use your Claude account and run any command on your PC. Use the random token the script generates, do not replace it with a short password, and do not paste it into screenshots, chats or issues. If it leaks, run `manage.sh token` on the server to replace it.
-2. **It is not a sandbox.** Claude can reach everything your Windows user can reach, not just the project folder. The project only guides it by prompt to stay inside the project; approvals are Claude Code's own.
-3. **Data leaves your PC.** File excerpts and command output that Claude reads pass through your server to the model service. The server stores session history and the Claude login; backups contain these secrets too.
-4. **Get the fingerprint from a trusted place.** With a self-signed certificate, the fingerprint should come from the installation summary you saw yourself on the server, not from a forwarded message.
+1. 🔑 **The service token is full control.** Whoever has it can use your Claude account and run any command on every connected computer. Use the random token the script generates, do not replace it with a short password, and do not paste it into screenshots, chats or issues. If it leaks, run `sudo cc-desk-tunnel token` on the server to replace it.
+2. 🧱 **It is not a sandbox.** Claude can reach everything your user can reach on that computer, not just the project folder, and can reach your other online computers. Approvals are Claude Code's own: the service tells auto approval where the project is, so work inside it goes by the rules of a local project, and changes outside it go ahead only when you asked for them; other computers are judged as any host reached over SSH. That is a judgment of each command, which can be wrong, not isolation. A command that would delete a whole drive or a home folder (or, with `rm`, the project) asks you first in every approval mode, on your computers as on Claude Code's own. Where the server's kernel has Landlock, Claude and the plugins cannot read the service token or change the service's program, so they cannot pass for your clients.
+3. 📤 **Data leaves your computer.** File excerpts and command output that Claude reads pass through your server to the model service. The server stores session history and the Claude login; backups contain these secrets too.
+4. 🔏 **Get the fingerprint from a trusted place.** With a self-signed certificate, the fingerprint should come from the installation summary you saw yourself on the server, not from a forwarded message.
+
+🌐 **Ports**: the server opens a single TCP port (8787 by default; 443 with nginx). The SSH port leading to your computers, and any port forward you turn on, listen only inside the container and cannot be reached from outside, and your computers need no inbound port at all. You can also allow only your own egress IP in your cloud provider's security group. Details in [Deployment and security boundaries](docs/deployment.md#端口与协议) (in Chinese).
 
 > If an AI assistant deploys this for you, have it read this section first and remind you to: open only the one port, store the service token safely, and make sure the server is trustworthy.
 

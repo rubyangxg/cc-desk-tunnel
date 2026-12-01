@@ -33,16 +33,18 @@ COPY --chown=ccdesktunnel:ccdesktunnel apps/server/package.json apps/server/pack
 COPY --chown=ccdesktunnel:ccdesktunnel apps/cli/package.json apps/cli/package.json
 COPY --chown=ccdesktunnel:ccdesktunnel apps/desktop/package.json apps/desktop/package.json
 COPY --chown=ccdesktunnel:ccdesktunnel apps/mobile/package.json apps/mobile/package.json
+COPY --chown=ccdesktunnel:ccdesktunnel packages/i18n/package.json packages/i18n/package.json
 COPY --chown=ccdesktunnel:ccdesktunnel packages/protocol/package.json packages/protocol/package.json
 
 FROM node AS build
 ARG NPM_REGISTRY=
 # Building node-pty downloads Node's headers, which now and then breaks off; it is tried a second time.
 RUN if [ -n "$NPM_REGISTRY" ]; then export npm_config_registry="$NPM_REGISTRY"; fi \
-    && install() { npm ci --omit=dev --workspace=@cc-desk-tunnel/server --workspace=@cc-desk-tunnel/protocol; } \
+    && install() { npm ci --omit=dev --workspace=@cc-desk-tunnel/server --workspace=@cc-desk-tunnel/i18n --workspace=@cc-desk-tunnel/protocol; } \
     && { install || { sleep 20 && install; }; } \
     && npm cache clean --force
 COPY --chown=ccdesktunnel:ccdesktunnel apps/server/src apps/server/src
+COPY --chown=ccdesktunnel:ccdesktunnel packages/i18n/src packages/i18n/src
 COPY --chown=ccdesktunnel:ccdesktunnel packages/protocol/src packages/protocol/src
 
 # A source checkout builds the shared UI; a release archive already contains it, and its build is used even with
@@ -58,18 +60,23 @@ COPY --chown=ccdesktunnel:ccdesktunnel apps/desktop apps/desktop
 # with either builder; the always present runtime-level keeps the pattern from matching nothing. The client is put
 # together in /tmp, which the build user can write whichever builder made the directories above it.
 COPY --chown=ccdesktunnel:ccdesktunnel deploy/docker/runtime-level apps/server/we[b] /tmp/prebuilt-web/
+COPY --chown=ccdesktunnel:ccdesktunnel apps/server apps/server
+COPY --chown=ccdesktunnel:ccdesktunnel scripts scripts
 RUN if [ -s /tmp/prebuilt-web/index.html ]; then \
-      cp -R /tmp/prebuilt-web /tmp/web && rm /tmp/web/runtime-level; \
+      cp -R /tmp/prebuilt-web /tmp/web && rm -f /tmp/web/runtime-level; \
+      if [ -d apps/server/help ] && [ -n "$(ls -A apps/server/help 2>/dev/null)" ]; then cp -R apps/server/help /tmp/help; else mkdir -p /tmp/help; fi; \
     elif [ -f apps/desktop/src/main.tsx ]; then \
       if [ -n "$NPM_REGISTRY" ]; then export npm_config_registry="$NPM_REGISTRY"; fi \
-      && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --include=dev --workspace=@cc-desk-tunnel/desktop --workspace=@cc-desk-tunnel/protocol \
-      && node node_modules/vite/bin/vite.js build --config apps/desktop/vite.config.ts --outDir /tmp/web --emptyOutDir; \
-    fi && test -s /tmp/web/index.html
+      && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --include=dev --workspace=@cc-desk-tunnel/desktop --workspace=@cc-desk-tunnel/i18n --workspace=@cc-desk-tunnel/protocol \
+      && node node_modules/vite/bin/vite.js build --config apps/desktop/vite.config.ts --outDir /tmp/web --emptyOutDir \
+      && if [ -f scripts/help-markdown.mjs ]; then node scripts/help-markdown.mjs /tmp/help; else mkdir -p /tmp/help; fi; \
+    fi && test -s /tmp/web/index.html && mkdir -p /tmp/help
 
 FROM base
 COPY --from=build --chown=root:root /home/ccdesktunnel/runtime /opt/runtime
 COPY --from=build --chown=root:root /app /app
 COPY --from=web-build --chown=root:root /tmp/web /app/apps/server/web
+COPY --from=web-build --chown=root:root /tmp/help /app/apps/server/help
 COPY deploy/docker/entrypoint.sh /usr/local/bin/proxy-entrypoint
 COPY deploy/docker/healthcheck.mjs /app/healthcheck.mjs
 # What a release needs from this image; a program installed from the client must not ask for more.

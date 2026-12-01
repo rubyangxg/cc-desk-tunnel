@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import { webCommandSchemas, webSettingsStateSchema, webTotpSetupSchema } from './web.ts';
 import { webCertificateStateSchema } from './web-certificate.ts';
+import { pluginCommandSchemas, pluginMessageSchemas } from './plugins.ts';
+import { phraseSchema, wordsSchema } from './phrase.ts';
+export * from './phrase.ts';
 export * from './web.ts';
 export * from './web-certificate.ts';
+export * from './plugins.ts';
+export * from './tasks.ts';
 
-export const PROTOCOL_VERSION = 29;
+export const PROTOCOL_VERSION = 31;
 // The release each protocol version began with, from 0.2.4 on: a client newer than its service signs in with
 // the service's number to have it upgrade (see the README). A new number adds its line here.
 export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
@@ -17,8 +22,21 @@ export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
   '0.3.0': 16,
   '0.3.2': 17,
   '0.3.3': 18,
-  // The personal fork kept protocol 17 through 0.4.9.
-  '0.3.5': 17,
+  // Official upstream protocol numbers, plus the personal 0.4.x line which kept its own numbering.
+  '0.3.5': 19,
+  '0.3.6': 20,
+  '0.3.7': 21,
+  '0.3.8': 22,
+  '0.3.10': 23,
+  '0.3.12': 24,
+  '0.3.14': 25,
+  '0.3.15': 26,
+  '0.3.16': 27,
+  '0.3.17': 28,
+  '0.3.18': 29,
+  '0.3.22': 30,
+  '0.3.23': 31,
+  // The personal fork kept protocol 17 through 0.4.9, then followed its own 0.4.x bumps.
   '0.4.10': 18,
   '0.4.11': 19,
   '0.4.21': 20,
@@ -108,13 +126,14 @@ export const accountStateSchema = z.object({
   login: z
     .object({ url: z.url(), method: z.enum(['browser', 'setup-token']).optional() })
     .nullable(),
-  notice: z.string().optional(),
+  // Why the last sign-in failed, or what the official command last said.
+  notice: wordsSchema.optional(),
 });
 export type AccountState = z.infer<typeof accountStateSchema>;
 const setupTokenResultSchema = z.object({
   token: z.string(),
   saved: z.boolean(),
-  error: z.string().optional(),
+  error: wordsSchema.optional(),
 });
 export type SetupTokenResult = z.infer<typeof setupTokenResultSchema>;
 // The part of the official CLI's user settings the GUI edits. null means unset: the CLI's own default applies.
@@ -149,6 +168,11 @@ export const nativeSettingsSchema = z.object({
   // Not a key of its own in the file: ENABLE_TOOL_SEARCH under `env`. Tools are then described to the model
   // only when it looks for them, instead of all of them with every request.
   toolSearch: toggle,
+  // Not a key of its own either: CLAUDE_CODE_ENABLE_TODO_TOOLS under `env`. Claude Code gives its task list tools
+  // (TaskCreate, TaskUpdate…) only to older models unless this is on; the service turns it on for the runs it starts,
+  // since the clients show the list, and off here takes them away again. A service before 0.3.22 does not send it:
+  // unset, so that a client of the same protocol still reads its settings.
+  todoTools: toggle.default(null),
   // Under `permissions` in the file: the first from CLI 2.1.319, the second from 2.1.314.
   denyInsteadOfPrompting: toggle,
   blockWritesOutsideWorkingDirectories: toggle,
@@ -259,7 +283,7 @@ export type ServerPoolState = z.infer<typeof serverPoolStateSchema>;
 // account's, not a session's. `error` says why the service's last read of it failed; the reading kept says how old it is.
 export const accountQuotaSchema = z.object({
   rateLimits: rateLimitsSchema.nullable(),
-  error: z.string().optional(),
+  error: wordsSchema.optional(),
   accountId: poolAccountIdSchema.optional(),
 });
 export type AccountQuota = z.infer<typeof accountQuotaSchema>;
@@ -373,7 +397,7 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     surface: z.enum(['chat', 'terminal']).optional(),
     waiting: waitingSchema.optional(),
     activity: terminalActivitySchema.optional(),
-    reason: z.string().optional(),
+    reason: wordsSchema.optional(),
   }),
   z.object({ type: z.literal('text.delta'), messageId: id, text: z.string() }),
   z.object({ type: z.literal('thinking.delta'), messageId: id, text: z.string() }),
@@ -395,7 +419,8 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     persisted: z.boolean(),
     updatedAt: timestamp.optional(),
   }),
-  z.object({ type: z.literal('native.notice'), text: z.string() }),
+  // Words of the service, or a status of the CLI's own (`compacting`) that the client knows by its word.
+  z.object({ type: z.literal('native.notice'), text: wordsSchema }),
   z.object({ type: z.literal('native.goal'), goal: goalSchema }),
   // The mode the CLI works in changed during the run: Claude entered plan mode by itself, or a plan was approved
   // and the mode chosen for it took over. The session keeps it for the turns that follow.
@@ -432,7 +457,7 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     cacheTtl: z.enum(['5m', '1h']).optional(),
     // Legacy session metrics and internal account probes; new services publish quota separately.
     rateLimits: rateLimitsSchema.nullable().optional(),
-    errors: z.object({ context: z.string().optional(), usage: z.string().optional() }).optional(),
+    errors: z.object({ context: wordsSchema.optional(), usage: wordsSchema.optional() }).optional(),
   }),
   z.object({ type: z.literal('native.title'), title: z.string().min(1).max(120) }),
   z.object({
@@ -491,7 +516,12 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     // every mode, bypassing permissions too, and which no rule allows.
     reason: z.string().max(4000).optional(),
     safetyCheck: z.boolean().optional(),
+    // In the auto and bypassPermissions modes a removal's approval is denied when nobody has answered it by then, as
+    // Claude Code does in its terminal; `approval.held` takes the time limit off.
+    deadline: timestamp.optional(),
   }),
+  // Someone is there: the approval's countdown stopped, and it waits for an answer.
+  z.object({ type: z.literal('approval.held'), approvalId: id }),
   z.object({
     type: z.literal('approval.resolved'),
     approvalId: id,
@@ -499,12 +529,17 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     // For a plan approved: the mode it is carried out in, and whether the user changed it first.
     mode: planModeSchema.optional(),
     edited: z.boolean().optional(),
+    // Denied because nobody answered it in time (see `approval.requested`).
+    expired: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('tool.result'),
     toolId: z.string().min(1),
     status: z.enum(['completed', 'denied', 'cancelled', 'failed', 'unknown']),
     output: z.string(),
+    // A result the service gave in the tool's stead says so in `phrase` too; `output` holds it in the source
+    // language, as the record of the run.
+    phrase: phraseSchema.optional(),
     exitCode: z.number().int().nullable(),
   }),
   z.object({
@@ -518,6 +553,7 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     code: z.string(),
     message: z.string(),
     resetsAt: timestamp.optional(),
+    phrase: phraseSchema.optional(),
   }),
 ]);
 export type EventPayload = z.infer<typeof eventPayloadSchema>;
@@ -612,7 +648,7 @@ export const messageQueueSchema = z.object({
     )
     .max(20),
   paused: z.boolean(),
-  reason: z.string().optional(),
+  reason: wordsSchema.optional(),
   // Only pre-dispatch quota rejection may be resumed automatically on another service.
   reasonCode: z.literal('pool_unavailable').optional(),
   // Persisted before dispatch so restart recovery can distinguish an accepted message.
@@ -633,6 +669,8 @@ export const sessionSchema = z.object({
   modeBeforePlan: planModeSchema.optional(),
   model: z.string().trim().min(1).max(200).nullable().default(null),
   effort: effortSchema.nullable().default(null),
+  // The user asked not to be told of the session: no window notifies of it, and no plugin hears of its runs.
+  muted: z.boolean().optional(),
   // The directory on the service that Claude Code works in, under its native/ folder: the one of the session's
   // project, which all sessions of the project share. A fork keeps it from the session it was forked from.
   // Sessions from before projects had one leave it out and work in a directory named after themselves.
@@ -744,13 +782,14 @@ const installerSchema = z.object({
 export const serviceUpdateSchema = z.object({
   state: z.enum(['idle', 'checking', 'available', 'manual', 'installing', 'restarting', 'failed']),
   latest: versionSchema.optional(),
-  detail: z.string().optional(),
+  detail: wordsSchema.optional(),
   checkedAt: z.number().int().nonnegative().optional(),
 });
 export type ServiceUpdate = z.infer<typeof serviceUpdateSchema>;
 const request = { requestId: id };
 export const commandSchema = z.discriminatedUnion('type', [
   ...webCommandSchemas,
+  ...pluginCommandSchemas,
   z
     .object({
       type: z.literal('session.create.remote'),
@@ -764,6 +803,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       type: z.literal('server.session.create'),
       ...request,
       title: z.string().trim().min(1).max(120),
+      autoTitle: z.literal(true).optional(),
     })
     .strict(),
   // On the computer of this connection, whose folder becomes a project unless the session is `plain`, or on
@@ -838,6 +878,8 @@ export const commandSchema = z.discriminatedUnion('type', [
       type: z.literal('session.create'),
       ...request,
       title: z.string().trim().min(1).max(120),
+      // The title is the client's word for a new session, which Claude's name for it replaces.
+      autoTitle: z.literal(true).optional(),
       projectPath: z.string().trim().min(1).max(2048),
       deviceId: id.optional(),
       // A session of no project, in a folder made for it alone.
@@ -977,6 +1019,10 @@ export const commandSchema = z.discriminatedUnion('type', [
       goal: goalSchema.optional(),
     })
     .strict(),
+  // Mutes a session's notifications, or lets them be heard again, during a run as well.
+  z
+    .object({ type: z.literal('session.mute'), ...request, sessionId: id, muted: z.boolean() })
+    .strict(),
   // Points a session at a directory on the computer that asks, which the session is on from then and which becomes
   // a project, or at a project of another connected computer (`deviceId`).
   z
@@ -1038,6 +1084,9 @@ export const commandSchema = z.discriminatedUnion('type', [
       type: z.literal('session.fork'),
       ...request,
       sessionId: id,
+      // The copy's title, in the client's words (it marks it as a fork of the source's).
+      // Optional so a client (or test) that omits it still forks; the service fills one in.
+      title: z.string().trim().min(1).max(120).optional(),
       beforeMessageId: id.optional(),
       projectPath: z.string().trim().min(1).max(2048).optional(),
     })
@@ -1054,6 +1103,9 @@ export const commandSchema = z.discriminatedUnion('type', [
   // Whether this client keeps the plan quota current on its screen. While any connected client does, the service
   // reads it once a minute during runs; otherwise only what the replies carry is taken.
   z.object({ type: z.literal('quota.watch'), ...request, active: z.boolean() }).strict(),
+  // The session this client shows in a window in front of the user, or none. The user is told of that session where
+  // they look already, so the service's plugins do not push it elsewhere; each connection says it anew.
+  z.object({ type: z.literal('presence'), ...request, sessionId: id.nullable() }).strict(),
   z
     .object({
       type: z.literal('terminal.open'),
@@ -1195,6 +1247,16 @@ export const commandSchema = z.discriminatedUnion('type', [
         .optional(),
     })
     .strict(),
+  // Stops an approval's countdown, as a key pressed does in Claude Code's terminal.
+  z
+    .object({
+      type: z.literal('approval.hold'),
+      ...request,
+      sessionId: id,
+      runId: id,
+      approvalId: id,
+    })
+    .strict(),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 export const terminalControlSchema = z.discriminatedUnion('type', [
@@ -1239,8 +1301,15 @@ export const authSchema = z
 // Which of the user's computers the connection is from, named by `auth.deviceName`. It follows `auth` as a
 // frame of its own because the frame of `auth` has to stay what every version reads.
 // The system is not the page's to say: the desktop's main process writes it into the frame on its way out.
+// `forwardConsent`: the connection puts the forwards Claude requests to its user (`forward.request`), as the desktop
+// client does; the desktop's main process writes it as it does the system.
 export const deviceIdentitySchema = z
-  .object({ type: z.literal('device'), id, platform: devicePlatformSchema.optional() })
+  .object({
+    type: z.literal('device'),
+    id,
+    platform: devicePlatformSchema.optional(),
+    forwardConsent: z.literal(true).optional(),
+  })
   .strict();
 // The client is closing the connection on purpose. Without it a connection that ends is taken for a fault on
 // the way, and what the device was running is kept for it to come back to.
@@ -1252,6 +1321,36 @@ export const historyControlSchema = z
     requestId: id,
   })
   .strict();
+// A forward is the device's: a TCP port on the service's loopback whose connections the device joins to an address
+// it keeps to itself, for Claude and the service's other programs to reach a service of the user's computer or
+// network. The service knows a forward by its ID and port alone.
+export const forwardIdSchema = z.string().regex(/^[a-z0-9]{1,16}$/);
+export const forwardPortSchema = z.number().int().min(1024).max(65535);
+export const MAX_FORWARDS = 32;
+// Sent by the connection that carries the device's commands once its channel is ready, and again whenever the user
+// changes the forwards: the whole list each time, an empty one when forwarding is off.
+export const forwardOfferSchema = z
+  .object({
+    type: z.literal('forward.offer'),
+    forwards: z
+      .array(z.object({ id: forwardIdSchema, port: forwardPortSchema }).strict())
+      .max(MAX_FORWARDS),
+  })
+  .strict();
+export type ForwardOffer = z.infer<typeof forwardOfferSchema>;
+// The user's answer to a `forward.request`, from the connection it was put to. Once the user agreed, the forward is
+// saved on the device and comes with its next `forward.offer`.
+export const forwardAnswerSchema = z
+  .object({ type: z.literal('forward.answer'), requestId: id, accepted: z.boolean() })
+  .strict();
+// What Claude asks the user's computer to forward: a port on the service's loopback and the address there it reaches.
+export const forwardRequestSchema = z.object({
+  port: forwardPortSchema,
+  target: z.string().trim().min(3).max(260),
+  name: z.string().trim().max(64),
+});
+export type ForwardRequest = z.infer<typeof forwardRequestSchema>;
+
 const readyMessageSchema = z.object({
   type: z.literal('ready'),
   protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -1268,13 +1367,22 @@ const readyMessageSchema = z.object({
   features: z.array(z.string()).optional(),
   quota: accountQuotaSchema.optional(),
   historyId: id.optional(),
+  // The service's own computer, where sessions of the browser are.
+  serverDeviceId: id,
   files: z
-    .object({ server: z.boolean(), dataDir: z.string(), home: z.string(), protected: z.boolean() })
+    .object({
+      server: z.boolean(),
+      dataDir: z.string(),
+      home: z.string(),
+      protected: z.boolean(),
+      claude: z.string().optional(),
+    })
     .optional(),
   browser: z.object({ sessionId: id, serverDeviceId: id, selfSigned: z.boolean() }).optional(),
 });
 export const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pool.state'), ...serverPoolStateSchema.shape }),
+  ...pluginMessageSchemas,
   readyMessageSchema,
   z.object({
     type: z.literal('session.history.part'),
@@ -1303,7 +1411,9 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
     ok: z.boolean(),
     sessionId: id.optional(),
     code: z.string().optional(),
+    // A failure in English, for logs and clients from before phrases; `phrase` says it for the user.
     message: z.string().optional(),
+    phrase: phraseSchema.optional(),
   }),
   z.object({ type: z.literal('session.snapshot'), ...historyPageSchema.shape }),
   // Opt-in only (chunked-history capability). A completed sequence decodes to one snapshot.
@@ -1391,7 +1501,9 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('connection.error'),
     code: z.string(),
+    // In English: clients of every version read it. Those with phrases say `phrase` instead.
     message: z.string(),
+    phrase: phraseSchema.optional(),
     service: versionSchema.optional(),
     // The installer of the service's version, while the service is still fetching it.
     preparing: z
@@ -1425,12 +1537,30 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   }),
   // The projects of all the user's computers, sent on signing in (`ready`) and to every window whenever they change.
   z.object({ type: z.literal('projects'), projects: z.array(projectSchema) }),
-  // The execution channel runs over connections the device opens to this same address. `secret` signs them
-  // in; it belongs to this connection alone and ends with it.
+  // The execution channel runs over a connection the device opens to this same address (`tunnelCarrierSchema`).
+  // `secret` signs it in; it belongs to this connection alone and ends with it.
   z.object({ type: z.literal('tunnel.offer'), connectionId: id, secret: tunnelSecret }),
-  // An SSH connection is waiting on the service: the device opens one connection for it and attaches it.
-  z.object({ type: z.literal('tunnel.open'), connectionId: id, channelId: id }),
   z.object({ type: z.literal('tunnel.ready'), connectionId: id }),
+  // How each forward the device offered (`forwardOfferSchema`) stands: listening on the service's loopback, or why not.
+  z.object({
+    type: z.literal('forward.state'),
+    forwards: z.array(
+      z.object({
+        id: forwardIdSchema,
+        port: forwardPortSchema,
+        state: z.enum(['open', 'taken', 'failed']),
+      }),
+    ),
+  }),
+  // Claude asks for a forward on this computer, from the session named: the connection that said `forwardConsent`
+  // shows it to the user and answers with `forward.answer`.
+  forwardRequestSchema.extend({
+    type: z.literal('forward.request'),
+    requestId: id,
+    session: z.object({ id, title: z.string().max(120) }).optional(),
+  }),
+  // A request no longer waits for an answer: Claude stopped waiting, or the time for it ran out.
+  z.object({ type: z.literal('forward.withdrawn'), requestId: id }),
 ]);
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
 
@@ -1464,7 +1594,10 @@ export const clientServerMessageSchema = z.union([
       z.literal(26),
       z.literal(27),
       z.literal(28),
+      z.literal(29),
+      z.literal(30),
     ]),
+    serverDeviceId: id.optional(),
   }),
 ]);
 export type ClientServerMessage = z.infer<typeof clientServerMessageSchema>;
@@ -1514,22 +1647,30 @@ export function fallbackServerProtocol(message: ClientServerMessage, attempted: 
   if (attempted > 26 && /^(?:0\.4\.5[5-7]|0\.3\.15)$/.test(message.service ?? '')) return 26;
   if (attempted > 27 && /^(?:0\.4\.5[8-9]|0\.3\.16)$/.test(message.service ?? '')) return 27;
   if (attempted > 28 && /^(?:0\.4\.6[0-1]|0\.3\.17)$/.test(message.service ?? '')) return 28;
+  if (attempted > 29 && /^(?:0\.4\.6[2-4]|0\.3\.18)$/.test(message.service ?? '')) return 29;
+  if (attempted > 30 && /^0\.3\.22$/.test(message.service ?? '')) return 30;
   return null;
 }
 
-// The first and only text frame of a channel connection. Once the service has accepted it, every frame in
-// either direction is the bytes of one SSH connection, and closing the connection ends that one.
-export const tunnelAttachSchema = z
-  .object({
-    type: z.literal('tunnel.attach'),
-    connectionId: id,
-    channelId: id,
-    secret: tunnelSecret,
-  })
+// The first and only text frame of the connection that carries a device's execution channel. Once the service has
+// accepted it, its binary frames are an HTTP/2 connection (RFC 9113) in which the device is the server: each TCP
+// connection the service forwards to the device is a CONNECT stream (§8.5) to one of the targets below, so that
+// HTTP/2 carries their ends, resets and flow control as the standard says. A newer one replaces the one before.
+export const tunnelCarrierSchema = z
+  .object({ type: z.literal('tunnel.carrier'), connectionId: id, secret: tunnelSecret })
   .strict();
-export type TunnelAttach = z.infer<typeof tunnelAttachSchema>;
-// How a channel connection is closed when it could not be attached.
+export type TunnelCarrier = z.infer<typeof tunnelCarrierSchema>;
+// How a carrier is closed when it could not be attached.
 export const TUNNEL_CLOSE = { refused: 4001, unknown: 4004 } as const;
+// What a CONNECT stream names to reach the device's own SSH service: a name under `.invalid` (RFC 6761), which
+// the device maps to its target itself and no resolver ever looks up.
+export const TUNNEL_TARGETS = { ssh: 'ssh.invalid:22' } as const;
+// What a CONNECT stream names to reach a forward the device offered: its ID, which the device maps to the address
+// it keeps for it. The service never learns that address.
+export const forwardTarget = (id: string) => `${id}.forward.invalid:1`;
+// The HTTP/2 flow-control windows of a carrier: per stream, and for the connection as a whole. HTTP/2's own
+// default of 64 KiB would hold one stream to 64 KiB per round trip; these allow tens of MB/s at a few hundred ms.
+export const TUNNEL_WINDOWS = { stream: 8 << 20, connection: 32 << 20 } as const;
 
 // A connection for the file panel: signed in with the secret of the execution channel of the connection it
 // belongs to, it carries one SSH connection whose SFTP sessions reach the service's files and those of the

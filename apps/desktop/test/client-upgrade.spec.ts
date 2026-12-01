@@ -201,7 +201,7 @@ test('a download from the release page that fails says why, and both ways are of
   );
   await page.evaluate(() =>
     window.upgradeTest.fail(
-      "Error invoking remote method 'update:install': Error: 从 GitHub 下载安装包中断（15 秒没有收到数据），已下载 1.0 MB / 4.0 MB。",
+      '从 GitHub 下载安装包中断（15 秒没有收到数据），已下载 1.0 MB / 4.0 MB。',
     ),
   );
   await expect(page.getByRole('alert')).toHaveText(/^从 GitHub 下载安装包中断/);
@@ -238,4 +238,20 @@ test('upgrading the older selected service reconnects after it reports ready', a
     ['service-upgrade', 'wss://service.test/ws', '0.4.59'],
     ['probe', 'wss://service.test/ws'],
   ]);
+});
+
+test('a refused Mac downloads the server version from GitHub at sign-in, without waiting for the server', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await refusedBy(page, { release: '9.9.9', preparing: null }, undefined, 'darwin');
+  await expect(page.getByRole('alert')).toContainText('GitHub 发布页下载与服务端同一版本');
+  await expect(page.getByRole('button', { name: '升级客户端到 9.9.9' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '查看 9.9.9 的更新内容' })).toBeVisible();
+  // The service's installer is for Windows: a Mac does not ask the service again for it.
+  await page.clock.fastForward(20000);
+  expect(await calls(page)).toEqual([]);
+  await page.getByRole('button', { name: '从 GitHub 发布页下载并升级到 9.9.9' }).click();
+  await expect(page.getByRole('status')).toContainText('正在连接 GitHub…');
+  expect(await calls(page)).toEqual([['install', '9.9.9']]);
 });

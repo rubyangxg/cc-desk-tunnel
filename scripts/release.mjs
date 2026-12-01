@@ -66,7 +66,7 @@ if (
   )
 )
   console.log(
-    `Note: the help marks nothing as new in ${version}. If it brings features, write how to use them in apps/desktop/src/help-content.ts and mark them with since: '${version}'.`,
+    `Note: the help marks nothing as new in ${version}. If it brings features, write how to use them in the help (its structure in apps/desktop/src/help-content.ts, its text in each language's packages/i18n/src/locales/*/help.json) and mark them with since: '${version}'.`,
   );
 // The help's articles that changed parts of the window point to, since the last release: their text may need to follow.
 // Only what changed is named, so a release that touches none of them says nothing.
@@ -101,6 +101,7 @@ const alert = /^> \[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n(?:>.*(?:\n|$))*/
 const alerts = section.match(alert)?.map((block) => block.trim()) ?? [];
 const body = section.replace(alert, '').replace(/\n{3,}/g, '\n\n');
 const repository = `https://github.com/${repositoryName}`;
+const scripts = `${repository}/releases/latest/download`;
 const [installer, server, ...rest] = releaseFiles(version, target);
 // The prebuilt server packages are what a running server upgrades from; the rest are Linux clients.
 const prebuilt = prebuiltServers(version);
@@ -123,7 +124,13 @@ const notes = [
   '',
   '**一键安装 Windows ccdt**（PowerShell）：',
   '```powershell',
-  `irm https://raw.githubusercontent.com/${repositoryName}/${releaseBranch}/deploy/install-ccdt.ps1 | iex`,
+  '# Windows，在 PowerShell 里运行',
+  `irm ${scripts}/install-ccdt.ps1 | iex`,
+  '```',
+  '',
+  '```sh',
+  '# macOS、Linux',
+  `curl -fsSL ${scripts}/install-ccdt.sh | sh`,
   '```',
   '',
   '- **已在使用**：在图形客户端的“设置 → 关于与更新”里先升级服务端，再按提示升级客户端；图形客户端自带的 `ccdt` 随它升级；单独安装的 `ccdt` 运行 `ccdt upgrade`，服务端与它自己一起升级。',

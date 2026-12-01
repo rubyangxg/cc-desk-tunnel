@@ -161,8 +161,9 @@ test('protocol validates UTF-8 text, IDs and bounded input', () => {
   assert.equal(commandSchema.safeParse({ ...command, token: 'unexpected' }).success, false);
 });
 
-test('the protocol history ends with the current version', () => {
-  assert.equal(Object.values(PROTOCOL_HISTORY).at(-1), PROTOCOL_VERSION);
+test('the protocol history includes the current official version as its highest entry', () => {
+  assert.equal(PROTOCOL_HISTORY['0.3.23'], PROTOCOL_VERSION);
+  assert.equal(Math.max(...Object.values(PROTOCOL_HISTORY)), PROTOCOL_VERSION);
 });
 test('authentication version and event ordering are explicit', () => {
   const auth = {
@@ -330,11 +331,12 @@ test('a turn report names the message it answered, or none for a turn a backgrou
   assert.equal(eventSchema.safeParse(event({ ...stats, partial: undefined })).success, false);
 });
 
-test('personal releases retain protocol 22/23/24 and current releases require 29', () => {
+test('personal releases retain protocol 22/23/24 and current official protocol is 31', () => {
   assert.equal(PROTOCOL_HISTORY['0.4.48'], 23);
   assert.equal(PROTOCOL_HISTORY['0.4.49'], 24);
   assert.equal(PROTOCOL_HISTORY['0.4.53'], 25);
-  assert.equal(PROTOCOL_VERSION, 29);
+  assert.equal(PROTOCOL_VERSION, 31);
+  assert.equal(PROTOCOL_HISTORY['0.4.62'], 29);
   assert.equal(PROTOCOL_HISTORY['0.4.55'], 26);
   for (const service of ['0.4.53', '0.4.54'])
     assert.equal(
@@ -369,6 +371,7 @@ test('legacy settings remain readable without adding new permission writes', () 
             'enableArtifact',
             'denyInsteadOfPrompting',
             'blockWritesOutsideWorkingDirectories',
+            'todoTools',
           ].includes(k),
       )
       .map((k) => [k, null]),
@@ -385,7 +388,8 @@ test('legacy settings remain readable without adding new permission writes', () 
     values: { language: 'chinese' },
   });
   assert.ok(command.type === 'settings.update');
-  assert.deepEqual(command.values, { language: 'chinese' });
+  assert.equal(command.values.language, 'chinese');
+  assert.equal(command.values.todoTools, null);
 });
 
 test('a run is at work while a turn goes or waits on the user, or the CLI of a terminal works or waits', () => {
@@ -500,4 +504,19 @@ test('protocol 29 retains the protocol 28 upgrade entry and defaults the legacy 
   });
   assert.equal(ready.type, 'ready');
   if (ready.type === 'ready') assert.deepEqual(ready.projects, []);
+});
+
+// A setting added within a protocol version is read as unset from a service that does not send it yet.
+test('settings from a service without the task list setting still parse, as unset', () => {
+  const values = Object.fromEntries(
+    Object.keys(nativeSettingsSchema.shape)
+      .filter((key) => key !== 'todoTools')
+      .map((key) => [key, null]),
+  );
+  const message = serverMessageSchema.parse({
+    type: 'settings.state',
+    requestId: randomUUID(),
+    values,
+  });
+  assert.equal(message.type === 'settings.state' && message.values.todoTools, null);
 });

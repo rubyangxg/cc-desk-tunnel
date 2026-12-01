@@ -45,9 +45,12 @@ import {
   PROTOCOL_VERSION,
   runWorking,
   TUNNEL_CLOSE,
-  tunnelAttachSchema,
+  tunnelCarrierSchema,
   filesAttachSchema,
   tunnelCredentialsSchema,
+  forwardOfferSchema,
+  forwardAnswerSchema,
+  forwardRequestSchema,
   terminalControlSchema,
   webActivitySchema,
   webAuthSchema,
@@ -62,6 +65,7 @@ import type {
   ServerMessage,
   Session,
   TerminalControl,
+  ForwardOffer,
   TunnelCredentials,
 } from '@cc-desk-tunnel/protocol';
 import {
@@ -73,14 +77,17 @@ import {
   readNativeStatus,
 } from './claude.ts';
 import type { ClaudeOptions, PlanDecision, Unanswered } from './claude.ts';
+import { Countdowns } from './approval-countdown.ts';
+import { autoModeRules } from './auto-mode.ts';
 import { ClientReleases } from './client-release.ts';
-import { DomainError } from './errors.ts';
+import { DomainError, said, textOf, wordsOf } from './errors.ts';
 import {
   classifyProbeFailure,
   logFailure,
   probeFailureMessages,
   trackTask,
 } from './diagnostics.ts';
+import { phrase, type Words } from '@cc-desk-tunnel/i18n';
 import { HistoryDelivery } from './history-delivery.ts';
 import { IdleCompactions } from './idle-compaction.ts';
 import { NativeInput } from './native-input.ts';
@@ -97,7 +104,9 @@ import {
   terminalSettings,
   TerminalTranscript,
 } from './terminal-transcript.ts';
+import { Plugins } from './plugins.ts';
 import { inOrder } from './question.ts';
+import { ServiceEvents } from './service-events.ts';
 import { simulate } from './simulation.ts';
 import { SessionStore } from './store.ts';
 import { Throttle } from './throttle.ts';
@@ -109,7 +118,10 @@ import {
   sessionSsh,
   sessionSshPath,
   writeDevices,
+  deviceHosts,
 } from './tunnel.ts';
+import { ANSWER_MS, forwardSocket, listenForwardRequests, portFree } from './forward-command.ts';
+import type { ForwardOutcome } from './forward-command.ts';
 import { FileService } from './files.ts';
 import type { FilesOptions } from './files.ts';
 import type { TunnelOptions } from './tunnel.ts';
@@ -132,11 +144,20 @@ type Peer = {
   name: string;
   device?: Device;
   tunnel?: Tunnel;
+  // It puts the forwards Claude asks for to its user (`forward.request`); and how the forwards it offered stood
+  // last, and when it heard (`forward.state`).
+  forwardConsent?: boolean;
+  forwardStates?: {
+    states: { id: string; port: number; state: 'open' | 'taken' | 'failed' }[];
+    at: number;
+  };
   registering: boolean;
   // The client said it was closing the connection: nothing is kept for it to come back to.
   left: boolean;
   // The client keeps the plan quota current on its screen, so the service reads it while runs go on.
   quotaWanted?: boolean;
+  // The session it shows in a window in front of the user (see `presence`).
+  viewing?: string | null;
   subscriptions: Set<string>;
   history?: HistoryDelivery;
   responses: Map<string, { command: string; response: Promise<ServerMessage> }>;
@@ -154,20 +175,18 @@ export function upgradeHeld(
   checking = false,
 ) {
   const working = sessions.filter((session) => runWorking(session.activeRun));
-  const named =
-    working
-      .slice(0, 3)
-      .map((session) => `「${session.title}」`)
-      .join('') + (working.length > 3 ? ` 等 ${working.length} 个会话` : '');
-  const parts = [
-    ...(working.length ? [`${named}正在运行`] : []),
-    ...(mutating ? ['有会话正在移动或修改'] : []),
-    ...(signingIn ? ['Claude 账号正在登录'] : []),
-    ...(checking ? ['账号额度正在检测'] : []),
+  const titles = working.slice(0, 3).map((session) => session.title);
+  const reasons = [
+    ...(working.length > 3
+      ? [phrase('service:update.runningMany', { titles, count: working.length })]
+      : working.length
+        ? [phrase('service:update.running', { titles, count: working.length })]
+        : []),
+    ...(mutating ? [phrase('service:update.mutating')] : []),
+    ...(signingIn ? [phrase('service:update.signingIn')] : []),
+    ...(checking ? [phrase('service:update.checking')] : []),
   ];
-  return parts.length
-    ? `${parts.join('，')}。升级会重启服务端并中断它们：等结束后再升级，或选择强行升级。`
-    : null;
+  return reasons.length ? phrase('service:update.held', { reasons }) : null;
 }
 export type Run = {
   id: string;
@@ -189,15 +208,21 @@ export type Run = {
       answers?: Record<string, string>,
       unanswered?: Unanswered,
       plan?: PlanDecision,
+      expired?: boolean,
     ) => void
   >;
+  // The time limits on safety checks' approvals, and how many ran out since the user last sent a message.
+  countdowns: Countdowns;
   // The approvals that are Claude's questions, answered or left unanswered rather than allowed or denied.
   questions: Set<string>;
   // The approvals that are Claude's plans, which alone may be answered with a mode to carry them out in.
   plans: Set<string>;
   // Approvals and questions answered already: a second answer, from another window or computer, came late.
   answered: Set<string>;
-  cancelReason?: string;
+  cancelReason?: Words;
+  // The service's own compaction of an idle session, as long as nobody sends a message into it: plugins hear nothing
+  // of it.
+  unasked?: boolean;
   // Output still arriving in pieces: sent on as it comes, recorded once it is whole.
   open?: Fragment;
   input?: NativeInput;
@@ -260,6 +285,8 @@ const INTERRUPTS = new Set(['\x1b', '\x03', '\x1b[27u', '\x1b[99;5u']);
 // go through, and the wait that ends its runs if it stays away.
 type Seat = {
   device: string;
+  // The computer as its latest connection told of it.
+  place: Device;
   peers: Set<Peer>;
   door?: Door;
   opening?: Promise<void>;
@@ -345,6 +372,24 @@ export function createProxyServer(options: ServerOptions) {
         });
   // The file panel's connections of each control connection, which end with it.
   const fileConnections = new Map<string, Set<WebSocket>>();
+  // The service's events, made from what its sessions record and handed to the plugins (see docs/plugins.md).
+  const plugins = new Plugins(
+    store.directory,
+    () => {
+      if (!closing) broadcast({ type: 'plugins', plugins: plugins.list() });
+    },
+    options.claude?.confinement,
+  );
+  const events = new ServiceEvents(
+    (sessionId) => ({
+      session: store.get(sessionId).session,
+      metrics: store.lastMetrics(sessionId),
+      quota: quotas.current(),
+    }),
+    () => plugins.any(),
+    (sessionId) => [...peers].some((peer) => peer.authenticated && peer.viewing === sessionId),
+    (event) => plugins.dispatch(event),
+  );
   const compactions = new IdleCompactions(store.directory, compactIdle);
   armCompactions();
   const graceMs = options.graceMs ?? (options.claude ? 300_000 : 0);
@@ -370,7 +415,7 @@ export function createProxyServer(options: ServerOptions) {
     if (scope !== undefined && !account) return;
     const accountId = account?.id ?? 'default';
     if (pool) {
-      pool.observe(accountId, quota.rateLimits, quota.error);
+      pool.observe(accountId, quota.rateLimits, quota.error && textOf(quota.error));
       publishPool();
     } else if (quota.rateLimits?.available) usage.observe(quota.rateLimits);
     broadcast({ type: 'quota', ...quota, accountId });
@@ -421,7 +466,8 @@ export function createProxyServer(options: ServerOptions) {
     reverseProxy: options.reverseProxy,
     host: options.host ?? '127.0.0.1',
   });
-  const serverDevice: Device = { id: web.serverDeviceId, name: '服务端', platform: 'linux' };
+  // The service's own computer. Clients name it by its ID, in their language; the name is for the record.
+  const serverDevice: Device = { id: web.serverDeviceId, name: 'server', platform: 'linux' };
   const originOf = (request: IncomingMessage) =>
     `${options.tls || options.reverseProxy ? 'https' : 'http'}://${request.headers.host}`;
   // Behind the reverse proxy every socket comes from the proxy itself; it passes the client on in X-Real-IP.
@@ -548,9 +594,9 @@ export function createProxyServer(options: ServerOptions) {
     if (!command.deviceId || command.deviceId === peer.device?.id) return deviceOf(peer);
     const seat = seats.get(command.deviceId);
     const device = seat && [...seat.peers].findLast((other) => other.device)?.device;
-    if (!device) throw new DomainError('device_offline', '那台电脑不在线。');
+    if (!device) throw new DomainError('device_offline', phrase('service:device.offline'));
     if (!store.isProject(device.id, command.projectPath))
-      throw new DomainError('unknown_project', '那台电脑上没有这个项目。');
+      throw new DomainError('unknown_project', phrase('service:device.unknownProject'));
     return device;
   }
   // Tells every window the projects when they changed.
@@ -563,7 +609,7 @@ export function createProxyServer(options: ServerOptions) {
     broadcast({ type: 'projects', projects });
   }
   function deviceOf(peer: Peer) {
-    if (!peer.device) throw new DomainError('device_unknown', '客户端没有报告设备标识。');
+    if (!peer.device) throw new DomainError('device_unknown', phrase('service:device.unknown'));
     return peer.device;
   }
   // A session's commands run on the computer its project directory is on, whichever of the user's computers
@@ -575,10 +621,7 @@ export function createProxyServer(options: ServerOptions) {
     if (!session.device) {
       // Before computers were told apart they were all Windows ones, and so is the session's project path.
       if (!device || platformOf(device) !== 'win32')
-        throw new DomainError(
-          'other_device',
-          '此会话在一台 Windows 电脑上。要在本机接着做，请先为它选择本机的项目目录，或把它分叉到本机。',
-        );
+        throw new DomainError('other_device', phrase('service:device.onWindows'));
       updated(store.claim(session.id, device).id);
       announceProjects();
     }
@@ -587,19 +630,16 @@ export function createProxyServer(options: ServerOptions) {
     if (place.id === device?.id) {
       // Any connection of this computer may carry its commands: `ccdt online` does for a terminal of ccdt.
       if (execution && options.claude && !(seat?.door?.ready && seat.door.ssh))
-        throw new DomainError(
-          'execution_offline',
-          '本机的执行通道尚未就绪，请稍候；客户端正在建立或重新建立连接。',
-        );
+        throw new DomainError('execution_offline', phrase('service:device.notReady'));
     } else if (!seat?.peers.size)
       throw new DomainError(
         'device_offline',
-        `设备“${place.name}”不在线。它连上服务后才能在这里操作它的会话；也可以把会话接到本机或分叉到本机。`,
+        phrase('service:device.otherOffline', { name: place.name }),
       );
     else if (execution && options.claude && !seat.door?.ready)
       throw new DomainError(
         'execution_offline',
-        `设备“${place.name}”的执行通道尚未就绪，请稍候再试。`,
+        phrase('service:device.otherNotReady', { name: place.name }),
       );
     return place.id;
   }
@@ -661,10 +701,7 @@ export function createProxyServer(options: ServerOptions) {
   }
   function room() {
     if (options.claude && runs.size + terminals.size >= capacity)
-      throw new DomainError(
-        'capacity',
-        `服务端同时最多进行 ${capacity} 个运行或终端（按服务器内存估算，可用 PROXY_MAX_RUNS 调整）。请等其他任务结束后再试。`,
-      );
+      throw new DomainError('capacity', phrase('service:capacity', { count: capacity }));
   }
   function track(task: Promise<unknown>, group = tasks) {
     trackTask(group, task);
@@ -795,7 +832,11 @@ export function createProxyServer(options: ServerOptions) {
               );
               const metrics = events.find((event) => event.type === 'native.metrics');
               if (!closing && metrics?.type === 'native.metrics')
-                pool.observe(account.id, metrics.rateLimits ?? null, metrics.errors?.usage);
+                pool.observe(
+                  account.id,
+                  metrics.rateLimits ?? null,
+                  metrics.errors?.usage && textOf(metrics.errors.usage),
+                );
             } finally {
               poolProbes.delete(account.id);
             }
@@ -958,14 +999,14 @@ export function createProxyServer(options: ServerOptions) {
                 type: 'account.token.created',
                 token,
                 saved: succeeded,
-                error: notice,
+                error: notice && textOf(notice),
               });
           }
           if (poolLogins.get(id) === signing) poolLogins.delete(id);
           if (closing) return;
           pool.update(id, {
             login: null,
-            error: notice,
+            error: notice && textOf(notice),
           });
           if (succeeded) completeOnboarding(claude.environment?.CLAUDE_CONFIG_DIR);
           publishPool();
@@ -994,15 +1035,30 @@ export function createProxyServer(options: ServerOptions) {
     publishPool();
   }
 
-  // Stores an event and sends it to the session's subscribers.
-  function record(sessionId: string, runId: string, payload: EventPayload, createdAt?: string) {
+  // Every record of a session is written here. It goes to the windows that watch the session, unless `quiet`, and to
+  // the service's events, which the plugins hear (docs/plugins.md), unless it is no news (`untold`): what is read back
+  // from Claude Code's own files, and what a run records that the service began by itself, nobody asking.
+  function record(
+    sessionId: string,
+    runId: string,
+    payload: EventPayload,
+    createdAtOrOpts?: string | { at?: string; quiet?: boolean; untold?: boolean },
+  ) {
+    const opts =
+      typeof createdAtOrOpts === 'string' || createdAtOrOpts === undefined
+        ? { at: createdAtOrOpts }
+        : createdAtOrOpts;
     const accountId = store.get(sessionId).session.accountId ?? 'default';
     if (
       payload.type === 'native.metrics' &&
       pool &&
       (payload.rateLimits || payload.errors?.usage)
     ) {
-      pool.observe(accountId, payload.rateLimits ?? null, payload.errors?.usage);
+      pool.observe(
+        accountId,
+        payload.rateLimits ?? null,
+        payload.errors?.usage && textOf(payload.errors.usage),
+      );
       publishPool();
     }
     if (
@@ -1015,8 +1071,9 @@ export function createProxyServer(options: ServerOptions) {
       const { rateLimits: _quota, errors, ...figures } = payload;
       payload = { ...figures, ...(errors?.context ? { errors: { context: errors.context } } : {}) };
     }
-    const event = store.append(sessionId, runId, payload, createdAt);
-    broadcast({ type: 'session.event', event }, sessionId);
+    const event = store.append(sessionId, runId, payload, opts.at);
+    if (!opts.quiet) broadcast({ type: 'session.event', event }, sessionId);
+    if (!opts.untold) events.observe(event);
     if (payload.type === 'native.metrics' && payload.cacheTtl)
       compactions.arm(sessionId, Date.parse(event.createdAt), payload);
     else if (payload.type === 'message.user' || payload.type === 'native.compact')
@@ -1076,7 +1133,9 @@ export function createProxyServer(options: ServerOptions) {
       if (run)
         emit(run, {
           type: 'native.notice',
-          text: `上一轮结束已 ${compactions.settings.afterMinutes} 分钟，提示缓存即将过期：按设置自动压缩上下文，压缩读取的是缓存。`,
+          text: phrase('service:notice.cacheExpiring', {
+            count: compactions.settings.afterMinutes,
+          }),
         });
     } catch {
       // As many runs as the service holds are going, or the session's native record is gone: left as it is.
@@ -1087,7 +1146,7 @@ export function createProxyServer(options: ServerOptions) {
     const open = run.open;
     if (!open) return;
     run.open = undefined;
-    record(run.sessionId, run.id, open);
+    record(run.sessionId, run.id, open, { untold: run.unasked });
   }
   function emit(run: Run, payload: EventPayload) {
     // A background task's word of itself is for whoever is watching now.
@@ -1114,7 +1173,7 @@ export function createProxyServer(options: ServerOptions) {
       const account = pool.get(store.get(run.sessionId).session.accountId ?? 'default');
       payload = { ...payload, accountId: account.id, accountName: account.name };
     }
-    record(run.sessionId, run.id, payload);
+    record(run.sessionId, run.id, payload, { untold: run.unasked });
     if (payload.type === 'native.session') store.handoffSubmitted(run.sessionId);
     if (payload.type === 'native.title' && store.get(run.sessionId).session.autoTitle)
       broadcast({
@@ -1164,15 +1223,17 @@ export function createProxyServer(options: ServerOptions) {
         partial: turn.background || !complete(stats),
       });
   }
-  function finish(run: Run, status: 'completed' | 'cancelled' | 'failed', reason?: string) {
+  function finish(run: Run, status: 'completed' | 'cancelled' | 'failed', reason?: Words) {
     if (runs.get(run.sessionId) !== run) return;
     run.input?.close();
     if (run.toolId && !run.toolFinished) {
+      const { message: output, phrase: note } = said(phrase('service:simulation.toolSkipped'));
       emit(run, {
         type: 'tool.result',
         toolId: run.toolId,
         status: 'cancelled',
-        output: '模拟工具未执行。',
+        output,
+        phrase: note,
         exitCode: null,
       });
     }
@@ -1188,7 +1249,7 @@ export function createProxyServer(options: ServerOptions) {
     else queueMicrotask(() => drainQueue(run.sessionId));
   }
   // A native run ends through its own adapter, which reports what is known about in-flight tools first.
-  function cancel(run: Run, reason: string) {
+  function cancel(run: Run, reason: Words) {
     if (!options.claude) {
       finish(run, 'cancelled', reason);
       return;
@@ -1251,15 +1312,15 @@ export function createProxyServer(options: ServerOptions) {
         const claude = pool!.options(accountId);
         run.nativeId = session.nativeSessionId ?? session.id;
         const door = seats.get(run.device)?.door?.ssh;
-        const ssh =
-          run.device === serverDevice.id
-            ? undefined
-            : door
-              ? sessionSsh(store.directory, run.sessionId, door, run.device)
-              : {
-                  configPath: join(sessionSshPath(store.directory, run.sessionId), 'config'),
-                  bin: join(sessionSshPath(store.directory, run.sessionId), 'bin'),
-                };
+        const own = run.device !== serverDevice.id;
+        const ssh = !own
+          ? sessionSsh(store.directory, run.sessionId, undefined)
+          : door
+            ? sessionSsh(store.directory, run.sessionId, door, run.device)
+            : {
+                configPath: join(sessionSshPath(store.directory, run.sessionId), 'config'),
+                bin: join(sessionSshPath(store.directory, run.sessionId), 'bin'),
+              };
         const said = store.promptValues(run.sessionId);
         let quota: Extract<EventPayload, { type: 'run.error' }> | undefined;
         const status = await runClaude(claude, {
@@ -1268,7 +1329,7 @@ export function createProxyServer(options: ServerOptions) {
           stopAtQuota: () => pool!.settings.enabled || resumesAfterQuota(run),
           nativeRoot: session.nativeRoot ?? session.id,
           projectPath: said.projectPath,
-          execution: said.execution,
+          ...(own ? { execution: said.execution } : {}),
           permissionMode: session.permissionMode,
           model: session.model,
           effort: session.effort,
@@ -1306,13 +1367,16 @@ export function createProxyServer(options: ServerOptions) {
               quota = event;
             emit(run, event);
           },
-          approve: (toolId, waiting, why) => {
+          approve: (toolId, waiting, why, timed) => {
             if (run.controller.signal.aborted) return Promise.resolve({ allowed: false });
+            const times = timed ? run.countdowns.capped() : undefined;
+            if (times !== undefined) return Promise.resolve({ allowed: false, expired: { times } });
             const approvalId = randomUUID();
             if (waiting === 'question') run.questions.add(approvalId);
             if (waiting === 'plan') run.plans.add(approvalId);
             return new Promise((resolve) => {
-              run.approvals.set(approvalId, (allowed, answers, unanswered, plan) => {
+              run.approvals.set(approvalId, (allowed, answers, unanswered, plan, expired) => {
+                run.countdowns.stop(approvalId);
                 run.questions.delete(approvalId);
                 run.plans.delete(approvalId);
                 emit(run, {
@@ -1320,10 +1384,37 @@ export function createProxyServer(options: ServerOptions) {
                   approvalId,
                   allowed,
                   ...planned(allowed, plan),
+                  ...(expired ? { expired: true } : {}),
                 });
-                resolve({ allowed, answers, unanswered, plan });
+                resolve({
+                  allowed,
+                  answers,
+                  unanswered,
+                  plan,
+                  ...(expired ? { expired: {} } : {}),
+                });
               });
-              emit(run, { type: 'approval.requested', approvalId, toolId, ...why });
+              const deadline = timed
+                ? run.countdowns.start(approvalId, () =>
+                    answerApproval(
+                      run,
+                      approvalId,
+                      false,
+                      undefined,
+                      undefined,
+                      undefined,
+                      undefined,
+                      true,
+                    ),
+                  )
+                : undefined;
+              emit(run, {
+                type: 'approval.requested',
+                approvalId,
+                toolId,
+                ...why,
+                ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
+              });
               emit(run, {
                 type: 'run.status',
                 status: 'awaiting_approval',
@@ -1494,18 +1585,20 @@ export function createProxyServer(options: ServerOptions) {
       emit(run, {
         type: 'run.error',
         code: 'native_adapter_failed',
-        message: '原生进程适配失败；请检查服务配置和 CLI 版本。',
+        ...said(phrase('service:run.adapterFailed')),
       });
       finish(run, run.controller.signal.aborted ? 'cancelled' : 'failed', run.cancelReason);
     }
   }
 
-  async function publishAccount(target?: Peer, notice?: string) {
-    const { accountStatus } = await import('./native-account.ts');
+  async function publishAccount(target?: Peer, notice?: Words) {
+    const { accountStatus, savedTokenMalformed } = await import('./native-account.ts');
     const state: AccountState = {
       ...(await accountStatus(options.claude!.executable, options.claude!.environment)),
       login: login?.url ? { url: login.url, method: login.process.method } : null,
-      notice,
+      notice:
+        notice ??
+        (savedTokenMalformed() ? phrase('service:account.savedTokenMalformed') : undefined),
     };
     if (pool)
       pool.update('default', {
@@ -1519,7 +1612,8 @@ export function createProxyServer(options: ServerOptions) {
     publishPool();
   }
   async function account(peer: Peer, command: CommandOf<`account.${string}` & Command['type']>) {
-    if (!options.claude) throw new DomainError('native_unavailable', '离线模拟没有原生账号。');
+    if (!options.claude)
+      throw new DomainError('native_unavailable', phrase('service:simulation.noAccount'));
     if (command.type === 'account.status') {
       if (pool?.locked.has('default')) return;
       await publishAccount(peer);
@@ -1528,7 +1622,10 @@ export function createProxyServer(options: ServerOptions) {
     if (poolLogins.has('default'))
       throw new DomainError('login_active', '原有账号正在账号池页面登录，请在那里完成。');
     if (command.type === 'account.code') {
-      if (!login?.url) throw new DomainError('login_inactive', '登录流程已结束，请重新获取链接。');
+      if (!login?.url)
+        throw new DomainError('login_inactive', phrase('service:account.loginEnded'));
+      // The token is shown to whoever finished the sign-in, which may be a later connection than the one that began it.
+      login.owner = peer;
       login.process.submit(command.code);
       return;
     }
@@ -1544,9 +1641,12 @@ export function createProxyServer(options: ServerOptions) {
       pool?.refreshing ||
       pool?.locked.has('default')
     )
-      throw new DomainError('native_busy', '请先结束原生运行或终端，再管理账号。');
+      throw new DomainError('native_busy', phrase('service:account.busy'));
+    const { NativeLogin, accountLogout, checkSetupToken, configureSetupToken } =
+      await import('./native-account.ts');
     if (command.type === 'account.token') {
-      if (login) throw new DomainError('login_active', '请先取消正在进行的浏览器登录。');
+      if (login) throw new DomainError('login_active', phrase('service:account.cancelLoginFirst'));
+      checkSetupToken(command.token);
       try {
         configureSetupToken(
           command.token,
@@ -1555,7 +1655,7 @@ export function createProxyServer(options: ServerOptions) {
       } catch (error) {
         throw new DomainError(
           'token_save_failed',
-          `无法保存 setup token：${error instanceof Error ? error.message : String(error)}`,
+          phrase('service:account.tokenSaveFailed', { detail: wordsOf(error) }),
         );
       }
       quotas.clear(settingsPath(options.claude?.environment?.CLAUDE_CONFIG_DIR));
@@ -1568,7 +1668,10 @@ export function createProxyServer(options: ServerOptions) {
         await logoutAccount('default');
       } catch (error) {
         logFailure('account logout', error);
-        throw new DomainError('logout_failed', '退出登录失败，请在ccdt执行 /logout 确认。');
+        throw new DomainError(
+          'logout_failed',
+          phrase('service:account.logoutFailed', { detail: wordsOf(error) }),
+        );
       }
       quotas.clear(settingsPath(options.claude?.environment?.CLAUDE_CONFIG_DIR));
       await publishAccount();
@@ -1592,13 +1695,13 @@ export function createProxyServer(options: ServerOptions) {
                 quotas.clear(settingsPath(options.claude?.environment?.CLAUDE_CONFIG_DIR));
               } catch (error) {
                 succeeded = false;
-                notice = `令牌已生成但无法保存：${error instanceof Error ? error.message : String(error)}`;
+                notice = phrase('service:account.tokenNotSaved', { detail: wordsOf(error) });
               }
               send(current.owner, {
                 type: 'account.token.created',
                 token,
                 saved: succeeded,
-                error: notice,
+                error: notice && textOf(notice),
               });
             }
             if (succeeded) completeOnboarding(options.claude?.environment?.CLAUDE_CONFIG_DIR);
@@ -1619,10 +1722,7 @@ export function createProxyServer(options: ServerOptions) {
         current.url = await current.process.url;
       } catch (error) {
         logFailure('account login', error);
-        throw new DomainError(
-          'login_failed',
-          error instanceof Error ? error.message : String(error),
-        );
+        throw new DomainError('login_failed', wordsOf(error));
       }
     }
     await publishAccount();
@@ -1630,7 +1730,8 @@ export function createProxyServer(options: ServerOptions) {
 
   // Starts the CLI without a prompt to read its account, model and quota state.
   async function readStatus(peer: Peer, command: CommandOf<'session.status'>) {
-    if (!options.claude) throw new DomainError('native_unavailable', '离线模拟没有原生账号状态。');
+    if (!options.claude)
+      throw new DomainError('native_unavailable', phrase('service:simulation.noAccountState'));
     // During a run its own CLI answers, so quota can be reread without waiting for the turn to end.
     const active =
       runs.get(command.sessionId) ??
@@ -1646,7 +1747,7 @@ export function createProxyServer(options: ServerOptions) {
     }
     // A terminal's session is read by a CLI of its own that does not take it up (its figures stay as they were).
     if (runs.size || mutations.size)
-      throw new DomainError('native_busy', '运行结束后再刷新原生状态。');
+      throw new DomainError('native_busy', phrase('service:account.statusAfterRun'));
     const resume = !terminals.has(command.sessionId);
     const last = resume ? null : store.lastMetrics(command.sessionId);
     mutations.set(command.sessionId, 'status');
@@ -1667,7 +1768,7 @@ export function createProxyServer(options: ServerOptions) {
           resume || read.type !== 'native.metrics'
             ? read
             : { ...read, context: last?.context ?? null, usage: last?.usage ?? null };
-        const event = record(command.sessionId, command.requestId, payload);
+        const event = record(command.sessionId, command.requestId, payload, { untold: true });
         if (!peer.subscriptions.has(command.sessionId))
           send(peer, { type: 'session.event', event });
       }
@@ -1680,23 +1781,25 @@ export function createProxyServer(options: ServerOptions) {
   async function closeTerminal(peer: Peer, command: CommandOf<'terminal.close'>) {
     const terminal = terminals.get(command.sessionId);
     if (!terminal || terminal.id !== command.terminalId)
-      throw new DomainError('terminal_inactive', '终端已结束。');
-    if (terminal.owner !== peer) throw new DomainError('not_owner', '终端属于另一连接。');
+      throw new DomainError('terminal_inactive', phrase('service:terminal.ended'));
+    if (terminal.owner !== peer)
+      throw new DomainError('not_owner', phrase('service:terminal.notOwner'));
     await terminal.process?.close();
   }
   // The terminal occupies its session like a run does, so other connections see it as busy.
   async function openTerminal(peer: Peer, command: CommandOf<'terminal.open'>, session: Session) {
-    if (!options.claude) throw new DomainError('native_unavailable', '离线模拟不启动终端。');
+    if (!options.claude)
+      throw new DomainError('native_unavailable', phrase('service:simulation.noTerminal'));
     const running = terminals.get(command.sessionId);
     if (running?.process) return attachTerminal(peer, running, command);
     // The terminal's own CLI takes care of the session while it is held.
     compactions.cancel(command.sessionId);
     if (terminals.has(command.sessionId) || runs.has(command.sessionId) || mutations.size)
-      throw new DomainError('native_busy', '请先结束这个会话的运行或会话管理，再打开终端。');
+      throw new DomainError('native_busy', phrase('service:terminal.busy'));
     const device = target(peer, session);
     const ssh = seats.get(device)?.door?.ssh;
     if (!ssh && device !== serverDevice.id)
-      throw new DomainError('execution_offline', '本机的执行通道尚未就绪。');
+      throw new DomainError('execution_offline', phrase('service:device.notReadyShort'));
     room();
     // A terminal resumes this account's native conversation, even if priority has changed.
     const currentAccount = session.accountId ?? 'default';
@@ -1751,6 +1854,10 @@ export function createProxyServer(options: ServerOptions) {
       current.continued.known = new Set(messages.map((message) => message.uuid));
       current.continued.last = messages.at(-1)?.uuid;
       mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const execution =
+        device !== serverDevice.id
+          ? store.execution(session.device?.id, platformOf(session.device))
+          : undefined;
       terminalSettings(
         current.continued.settingsPath,
         current.continued.hooksPath,
@@ -1758,6 +1865,8 @@ export function createProxyServer(options: ServerOptions) {
         current.continued.statusPath,
         settingsPath(claude.environment?.CLAUDE_CONFIG_DIR),
         compactions.settings,
+        autoModeRules(session.projectPath, execution, cwd),
+        execution ? session.projectPath : undefined,
       );
       if (closing || peer.socket.readyState !== WebSocket.OPEN)
         throw new Error('Connection closed');
@@ -1767,10 +1876,10 @@ export function createProxyServer(options: ServerOptions) {
         : undefined;
       current.process = new NativeTerminal(
         claude.executable,
-        terminalArguments(claude, session, reach, {
+        terminalArguments(claude, session, {
           resume,
           settingsPath: current.continued.settingsPath,
-          execution: store.execution(session.device?.id, platformOf(session.device)),
+          ...(execution ? { execution } : {}),
         }),
         {
           cwd: prepareNativeDirectory(claude, store.directory, nativeRoot(session.id)),
@@ -1826,12 +1935,13 @@ export function createProxyServer(options: ServerOptions) {
           rmSync(settingsPath, { force: true });
           rmSync(hooksPath, { force: true });
           rmSync(statusPath, { force: true });
-          store.append(current.sessionId, current.id, {
-            type: 'run.status',
-            status: 'completed',
-            surface: 'terminal',
-            connectionId: peer.id,
-          });
+          // The windows hear of it as the session is updated.
+          record(
+            current.sessionId,
+            current.id,
+            { type: 'run.status', status: 'completed', surface: 'terminal', connectionId: peer.id },
+            { quiet: true },
+          );
           updated(current.sessionId);
           if (current.owner)
             send(current.owner, {
@@ -1845,13 +1955,18 @@ export function createProxyServer(options: ServerOptions) {
           if (compactions.settings.enabled) armCompaction(current.sessionId);
         },
       );
-      store.append(command.sessionId, current.id, {
-        type: 'run.status',
-        status: 'running',
-        surface: 'terminal',
-        activity: current.continued.activity,
-        connectionId: peer.id,
-      });
+      record(
+        command.sessionId,
+        current.id,
+        {
+          type: 'run.status',
+          status: 'running',
+          surface: 'terminal',
+          activity: current.continued.activity,
+          connectionId: peer.id,
+        },
+        { quiet: true },
+      );
       updated(command.sessionId);
       watchFile(current.continued.hooksPath, { interval: 500 }, () => void heardTerminal(current));
       watchFile(current.continued.statusPath, { interval: 1000 }, () => terminalStatus(current));
@@ -1865,7 +1980,7 @@ export function createProxyServer(options: ServerOptions) {
         rmSync(current.continued.statusPath, { force: true });
       }
       if (terminals.get(current.sessionId) === current) terminals.delete(current.sessionId);
-      throw new DomainError('terminal_failed', '终端启动失败，请检查 Linux PTY 组件与 CLI。');
+      throw new DomainError('terminal_failed', phrase('service:terminal.startFailed'));
     }
   }
   // Another look at a terminal that keeps running. The connection that showed it is told it no longer does.
@@ -1971,7 +2086,8 @@ export function createProxyServer(options: ServerOptions) {
     const now = new Date().toISOString();
     const time = at && !Number.isNaN(Date.parse(at)) ? new Date(at).toISOString() : now;
     continued.at = time < continued.at ? continued.at : time > now ? now : time;
-    record(terminal.sessionId, terminal.id, payload, continued.at);
+    // What the terminal's CLI wrote in its own record is read back: the terminal's waits are told as they happen.
+    record(terminal.sessionId, terminal.id, payload, { at: continued.at, untold: true });
   }
   // How full the context is, as the terminal's CLI last showed it in its status line.
   function terminalContext(terminal: Terminal) {
@@ -2097,7 +2213,7 @@ export function createProxyServer(options: ServerOptions) {
       !compacted &&
       !messages.some((message) => message.uuid === continued.last)
     )
-      emit({ type: 'native.notice', text: '终端里回退了对话，上面有些内容已不在上下文中。' });
+      emit({ type: 'native.notice', text: phrase('service:notice.terminalRewound') });
     continued.transcript.accept(messages, known);
     continued.transcript.settle();
     continued.transcript.compactedSince();
@@ -2107,7 +2223,7 @@ export function createProxyServer(options: ServerOptions) {
       continued.toldElsewhere = true;
       emit({
         type: 'native.notice',
-        text: '终端里换到了另一段对话（/clear 或 /resume），那之后的内容不在这个会话中。',
+        text: phrase('service:notice.terminalSwitched'),
       });
     }
   }
@@ -2116,7 +2232,8 @@ export function createProxyServer(options: ServerOptions) {
     command: CommandOf<'session.delete' | 'session.rename'>,
     session: Session,
   ) {
-    if (session.activeRun) throw new DomainError('run_active', '请先结束当前运行再管理会话。');
+    if (session.activeRun)
+      throw new DomainError('run_active', phrase('service:session.manageRunActive'));
     mutations.set(command.sessionId, 'session');
     try {
       if (options.claude) {
@@ -2162,10 +2279,7 @@ export function createProxyServer(options: ServerOptions) {
       }
     } catch (error) {
       if (error instanceof DomainError) throw error;
-      throw new DomainError(
-        'native_mutation_failed',
-        '原生会话更新失败，代理记录保留。请检查原生存储与权限。',
-      );
+      throw new DomainError('native_mutation_failed', phrase('service:session.updateFailed'));
     } finally {
       mutations.delete(command.sessionId);
     }
@@ -2174,6 +2288,7 @@ export function createProxyServer(options: ServerOptions) {
   // a copy after a message and only knows the source's message IDs, so stopping before a message takes two
   // copies: one through that message, then one of it up to the entry before its last.
   async function fork(peer: Peer, command: CommandOf<'session.fork'>, session: Session) {
+    const place = { device: deviceOf(peer), projectPath: command.projectPath };
     const existing = store.created(command.requestId);
     if (existing) return existing.id;
     const snapshot = {
@@ -2183,7 +2298,6 @@ export function createProxyServer(options: ServerOptions) {
     const active = session.activeRun;
     if (active && options.claude) snapshot.session.accountId ??= 'default';
     const checkpoint = active ? store.forkCheckpoint(session.id, active.id) : undefined;
-    const place = { device: deviceOf(peer), projectPath: command.projectPath };
     let before = command.beforeMessageId
       ? store.forkPoint(command.sessionId, command.beforeMessageId)
       : checkpoint?.beforeSequence;
@@ -2193,7 +2307,7 @@ export function createProxyServer(options: ServerOptions) {
       checkpoint && before === checkpoint.beforeSequence
         ? checkpoint.beforeMessageId
         : command.beforeMessageId;
-    const title = `${session.title.slice(0, 116)}（分叉）`;
+    const title = command.title ?? `${session.title.slice(0, 116)}（分叉）`;
     let id: string = randomUUID();
     let resumable = false;
     const readers = active ? forkReaders : mutations;
@@ -2266,10 +2380,7 @@ export function createProxyServer(options: ServerOptions) {
       return created.id;
     } catch (error) {
       if (error instanceof DomainError) throw error;
-      throw new DomainError(
-        'native_mutation_failed',
-        '原生会话分叉失败，未创建新会话。该位置可能不在原生记录中。',
-      );
+      throw new DomainError('native_mutation_failed', phrase('service:session.forkFailed'));
     } finally {
       readers.delete(command.sessionId);
     }
@@ -2324,11 +2435,12 @@ export function createProxyServer(options: ServerOptions) {
     session: Session,
   ) {
     if (command.type === 'session.compact' && !options.claude)
-      throw new DomainError('native_unavailable', '离线模拟不提供原生上下文压缩。');
+      throw new DomainError('native_unavailable', phrase('service:simulation.noCompaction'));
     if (command.type === 'session.compact' && !store.hasNativeContext(command.sessionId))
-      throw new DomainError('native_context_missing', '先建立原生会话再压缩上下文。');
+      throw new DomainError('native_context_missing', phrase('service:session.compactNoContext'));
     const continued = command.type === 'run.continue';
-    if (continued && session.activeRun) throw new DomainError('run_active', '当前会话正在运行。');
+    if (continued && session.activeRun)
+      throw new DomainError('run_active', phrase('service:run.active'));
     const text =
       command.type === 'session.compact' ? '/compact' : continued ? CONTINUE : command.text;
     const scenario = command.type === 'message.send' ? command.scenario : 'chat';
@@ -2336,33 +2448,35 @@ export function createProxyServer(options: ServerOptions) {
     const existing = store.userMessage(command.sessionId, command.requestId);
     if (existing?.payload.type === 'message.user') {
       if (existing.payload.text !== text || existing.payload.scenario !== scenario)
-        throw new DomainError('request_conflict', '请求 ID 已被其他内容使用。');
+        throw new DomainError('request_conflict', phrase('service:request.conflict'));
       return;
     }
     if (session.activeRun) {
       const active = runs.get(command.sessionId);
       if (!options.claude || command.type !== 'message.send' || !active?.input)
-        throw new DomainError('run_active', '当前会话正在运行。');
+        throw new DomainError('run_active', phrase('service:run.active'));
       if (active.controller.signal.aborted)
-        throw new DomainError('run_finishing', '原生运行正在停止，请稍后发送。');
+        throw new DomainError('run_finishing', phrase('service:run.stopping'));
       if (active.quotaWaiting)
-        throw new DomainError(
-          'quota_waiting',
-          '正在等待额度重置；如需发送其他消息，请先停止等待。',
-        );
+        throw new DomainError('quota_waiting', phrase('service:run.quotaWaiting'));
       assertCommandContext(session, text);
       active.input.assertWritable();
       peer?.subscriptions.add(command.sessionId);
+      active.unasked = false;
+      active.countdowns.reset();
       emit(active, { type: 'message.user', messageId: command.requestId, text, scenario });
       goalIntent(active, text);
-      active.input.submit(command.requestId, store.notice(command.sessionId) + text);
+      active.input.submit(
+        command.requestId,
+        store.notice(command.sessionId, serverDevice.id) + text,
+      );
       // A message sent while Claude waits on its question is the user's answer in the chat instead.
       for (const approvalId of [...active.questions])
         answerApproval(active, approvalId, false, undefined, 'replied_in_chat', peer?.id);
       return;
     }
     if (options.claude && mutations.size)
-      throw new DomainError('native_busy', '原生状态正在读取，请稍后发送。');
+      throw new DomainError('native_busy', phrase('service:run.statusReading'));
     const device = peer ? target(peer, session) : session.device!.id;
     room();
     if (pool) {
@@ -2394,9 +2508,11 @@ export function createProxyServer(options: ServerOptions) {
       sessionId: command.sessionId,
       device,
       connectionId: peer?.id ?? serverDevice.id,
+      unasked: !peer,
       controller: new AbortController(),
       toolFinished: false,
       approvals: new Map(),
+      countdowns: new Countdowns(),
       questions: new Set(),
       plans: new Set(),
       answered: new Set(),
@@ -2425,7 +2541,7 @@ export function createProxyServer(options: ServerOptions) {
       command.requestId,
       session.accountHandoff
         ? poolHandoff(store.history(session.id, randomUUID(), 0).events)
-        : store.notice(command.sessionId) + text,
+        : store.notice(command.sessionId, serverDevice.id) + text,
     );
     track(
       options.claude
@@ -2508,15 +2624,17 @@ export function createProxyServer(options: ServerOptions) {
   // what has already stopped is nothing, and of two answers the first counts.
   function controlRun(
     peer: Peer,
-    command: CommandOf<'run.cancel' | 'run.task.stop' | 'run.task.background' | 'approval.reply'>,
+    command: CommandOf<
+      'run.cancel' | 'run.task.stop' | 'run.task.background' | 'approval.reply' | 'approval.hold'
+    >,
   ) {
     const run = runs.get(command.sessionId);
     if (!run || run.id !== command.runId) {
       if (command.type !== 'approval.reply') return;
-      throw new DomainError('run_inactive', '运行已结束，操作未生效。');
+      throw new DomainError('run_inactive', phrase('service:run.ended'));
     }
     if (command.type === 'approval.reply' && run.answered.has(command.approvalId))
-      throw new DomainError('approval_answered', '这一项已经处理过了，可能是在另一台设备上。');
+      throw new DomainError('approval_answered', phrase('service:approval.answered'));
     // A mode, a changed plan or feedback is an answer to Claude's plan only: an approval of anything else does not
     // change the mode by it.
     if (
@@ -2526,7 +2644,7 @@ export function createProxyServer(options: ServerOptions) {
         ? run.plans.has(command.approvalId)
         : run.planApproval === command.approvalId)
     )
-      throw new DomainError('approval_invalid', '只有 Claude 的计划可以选择执行方式。');
+      throw new DomainError('approval_invalid', phrase('service:approval.planOnly'));
     if (command.type === 'run.task.stop') {
       if (!run.controls.stopTask) return;
       // The CLI reports the task gone through its task list; a task already over is not an error.
@@ -2540,9 +2658,15 @@ export function createProxyServer(options: ServerOptions) {
         if (runs.get(run.sessionId) === run)
           emit(run, {
             type: 'native.notice',
-            text: '未能转到后台：这台电脑的 Claude Code 关闭了后台任务。',
+            text: phrase('service:notice.backgroundOff'),
           });
       });
+      return;
+    }
+    // Answered or run out meanwhile, the approval has no countdown to stop, which is no error.
+    if (command.type === 'approval.hold') {
+      if (run.countdowns.stop(command.approvalId))
+        emit(run, { type: 'approval.held', approvalId: command.approvalId });
       return;
     }
     if (command.type === 'run.cancel') {
@@ -2552,13 +2676,8 @@ export function createProxyServer(options: ServerOptions) {
           type: 'native.goal',
           goal: { ...goal, status: 'paused', updatedAt: new Date().toISOString() },
         });
-      pauseQueue(run.sessionId, '已停止运行，队列暂停。');
-      cancel(
-        run,
-        options.claude
-          ? '用户停止；已发出的 SSH 命令可能继续执行，副作用未撤销，不能自动重试。'
-          : '用户停止',
-      );
+      pauseQueue(run.sessionId, textOf(phrase('service:queue.pausedAfterStop')));
+      cancel(run, phrase(options.claude ? 'service:stopped.userNative' : 'service:stopped.user'));
       return;
     }
     if (options.claude) {
@@ -2575,11 +2694,11 @@ export function createProxyServer(options: ServerOptions) {
           command.plan,
         )
       )
-        throw new DomainError('approval_inactive', '审批已失效。');
+        throw new DomainError('approval_inactive', phrase('service:approval.inactive'));
       return;
     }
     if (!run.decide || run.approvalId !== command.approvalId)
-      throw new DomainError('approval_inactive', '审批已失效。');
+      throw new DomainError('approval_inactive', phrase('service:approval.inactive'));
     const decide = run.decide;
     run.decide = undefined;
     run.answered.add(command.approvalId);
@@ -2599,12 +2718,13 @@ export function createProxyServer(options: ServerOptions) {
     unanswered: Unanswered | undefined,
     connectionId = run.connectionId,
     plan?: PlanDecision,
+    expired = false,
   ) {
     const decide = run.approvals.get(approvalId);
     if (!decide) return false;
     run.approvals.delete(approvalId);
     run.answered.add(approvalId);
-    decide(allowed, answers, unanswered, plan);
+    decide(allowed, answers, unanswered, plan, expired);
     if (!run.approvals.size) emit(run, { type: 'run.status', status: 'running', connectionId });
     return true;
   }
@@ -2668,7 +2788,12 @@ export function createProxyServer(options: ServerOptions) {
         await poolCommand(peer, command);
         return undefined;
       case 'server.session.create': {
-        const session = store.createOnServer(command.requestId, command.title, serverDevice);
+        const session = store.createOnServer(
+          command.requestId,
+          command.title,
+          serverDevice,
+          command.autoTitle,
+        );
         peer.subscriptions.clear();
         peer.subscriptions.add(session.id);
         broadcast({ type: 'session.updated', session });
@@ -2685,7 +2810,8 @@ export function createProxyServer(options: ServerOptions) {
         return undefined;
       case 'settings.get':
       case 'settings.update': {
-        if (!options.claude) throw new DomainError('native_unavailable', '离线模拟没有原生设置。');
+        if (!options.claude)
+          throw new DomainError('native_unavailable', phrase('service:simulation.noSettings'));
         try {
           const path = settingsPath(
             pool!.options(command.accountId ?? 'default').environment?.CLAUDE_CONFIG_DIR,
@@ -2697,13 +2823,30 @@ export function createProxyServer(options: ServerOptions) {
           send(peer, { type: 'settings.state', requestId: command.requestId, values });
         } catch (error) {
           logFailure(`settings ${command.type}`, error);
-          throw new DomainError(
-            'settings_failed',
-            '原生设置文件无法读取或写入；请在 ccdt 里用 /config 检查。',
-          );
+          throw new DomainError('settings_failed', phrase('service:settings.failed'));
         }
         return undefined;
       }
+      case 'plugin.enable':
+        plugins.enable(command.id, command.enabled, command.event);
+        return undefined;
+      case 'plugin.configure':
+        plugins.configure(command.id, command.values);
+        return undefined;
+      case 'plugin.try':
+        send(peer, {
+          type: 'plugin.log',
+          requestId: command.requestId,
+          runs: await plugins.attempt(command.id, command.event),
+        });
+        return undefined;
+      case 'plugin.log':
+        send(peer, {
+          type: 'plugin.log',
+          requestId: command.requestId,
+          runs: plugins.logOf(command.id, command.clear),
+        });
+        return undefined;
       case 'compaction.get':
         send(peer, {
           type: 'compaction.state',
@@ -2724,7 +2867,8 @@ export function createProxyServer(options: ServerOptions) {
         return undefined;
       case 'instructions.get':
       case 'instructions.update': {
-        if (!options.claude) throw new DomainError('native_unavailable', '离线模拟没有全局说明。');
+        if (!options.claude)
+          throw new DomainError('native_unavailable', phrase('service:simulation.noInstructions'));
         try {
           const path = instructionsPath(
             pool!.options(command.accountId ?? 'default').environment?.CLAUDE_CONFIG_DIR,
@@ -2736,7 +2880,7 @@ export function createProxyServer(options: ServerOptions) {
           send(peer, { type: 'instructions.state', requestId: command.requestId, ...state });
         } catch (error) {
           if (error instanceof DomainError) throw error;
-          throw new DomainError('instructions_failed', '全局说明文件无法读取或写入。');
+          throw new DomainError('instructions_failed', phrase('service:instructions.failed'));
         }
         return undefined;
       }
@@ -2745,6 +2889,9 @@ export function createProxyServer(options: ServerOptions) {
         return undefined;
       case 'quota.watch':
         peer.quotaWanted = command.active;
+        return undefined;
+      case 'presence':
+        peer.viewing = command.sessionId;
         return undefined;
       case 'session.stats':
         store.get(command.sessionId);
@@ -2759,11 +2906,13 @@ export function createProxyServer(options: ServerOptions) {
         });
         return undefined;
       case 'service.update.check':
-        if (!updates) throw new DomainError('updates_unavailable', '此服务未启用版本跟踪。');
+        if (!updates)
+          throw new DomainError('updates_unavailable', phrase('service:update.untracked'));
         await updates.check();
         return undefined;
       case 'service.update.install': {
-        if (!updates) throw new DomainError('updates_unavailable', '此服务未启用版本跟踪。');
+        if (!updates)
+          throw new DomainError('updates_unavailable', phrase('service:update.untracked'));
         // The restart at the end cuts off whatever goes on. What is at work holds it back unless the user forces it;
         // an open terminal at rest, and background tasks a finished turn left, only end.
         const held = upgradeHeld(
@@ -2776,7 +2925,7 @@ export function createProxyServer(options: ServerOptions) {
         try {
           updates.install(command.version);
         } catch (error) {
-          throw new DomainError('update_unavailable', (error as Error).message);
+          throw new DomainError('update_unavailable', wordsOf(error));
         }
         return undefined;
       }
@@ -2811,7 +2960,7 @@ export function createProxyServer(options: ServerOptions) {
                 pathKey(session.projectPath) === from,
             )
         )
-          throw new DomainError('session_busy', '会话正在更新，请稍后重试。');
+          throw new DomainError('session_busy', phrase('service:session.updating'));
         const device = deviceOf(peer);
         for (const session of store.moveProject(command.from, command.to, device))
           broadcast({ type: 'session.updated', session });
@@ -2846,10 +2995,16 @@ export function createProxyServer(options: ServerOptions) {
           command.projectPath,
           device,
           command.plain && device === peer.device,
+          command.autoTitle,
         );
         peer.subscriptions.clear();
         peer.subscriptions.add(session.id);
         broadcast({ type: 'session.updated', session });
+        // A new session offers the account's models from the start, as Claude Code last gave them in any session;
+        // its first run reads them again. Without them a client that has seen no other session, such as ccdt serving
+        // ACP, could offer only the default.
+        const known = store.latestCapabilities();
+        if (known) record(session.id, command.requestId, known);
         announceProjects();
         return session.id;
       }
@@ -2870,7 +3025,7 @@ export function createProxyServer(options: ServerOptions) {
           'session.compact',
         ].includes(command.type))
     )
-      throw new DomainError('session_busy', '会话正在更新，请稍后重试。');
+      throw new DomainError('session_busy', phrase('service:session.updating'));
     if (
       session.messageQueue?.handoff &&
       [
@@ -2882,10 +3037,7 @@ export function createProxyServer(options: ServerOptions) {
         'session.compact',
       ].includes(command.type)
     )
-      throw new DomainError(
-        'queue_handed_off',
-        '队列已冻结用于跨服续接，请到续接会话继续；原消息保留在此处备查。',
-      );
+      throw new DomainError('queue_handed_off', phrase('service:queue.handedOff'));
     switch (command.type) {
       case 'session.account': {
         if (!pool) throw new DomainError('native_unavailable', '此服务不支持账号池。');
@@ -2913,6 +3065,13 @@ export function createProxyServer(options: ServerOptions) {
       }
       case 'session.status':
         await readStatus(peer, command);
+        return command.sessionId;
+      // Whatever the session is doing: a run that is too loud is what one mutes.
+      case 'session.mute':
+        broadcast({
+          type: 'session.updated',
+          session: store.mute(command.sessionId, command.muted),
+        });
         return command.sessionId;
       case 'terminal.close':
         await closeTerminal(peer, command);
@@ -2972,6 +3131,7 @@ export function createProxyServer(options: ServerOptions) {
       case 'run.task.stop':
       case 'run.task.background':
       case 'approval.reply':
+      case 'approval.hold':
         controlRun(peer, command);
         return command.sessionId;
       case 'session.handoff':
@@ -3050,12 +3210,12 @@ export function createProxyServer(options: ServerOptions) {
       }
     }
     if (terminals.has(command.sessionId))
-      throw new DomainError('native_busy', '这个会话在 ccdt 里开着，请先退出终端再操作它。');
+      throw new DomainError('native_busy', phrase('service:session.inCcdt'));
     if (
       updates?.installing &&
       (command.type === 'message.send' || command.type === 'session.compact')
     )
-      throw new DomainError('service_upgrading', '服务端正在升级，重启完成后再发送。');
+      throw new DomainError('service_upgrading', phrase('service:update.upgrading'));
     switch (command.type) {
       case 'message.enqueue':
         target(peer, session, false);
@@ -3108,7 +3268,7 @@ export function createProxyServer(options: ServerOptions) {
       case 'session.move': {
         const device = destination(peer, command);
         if (session.activeRun && session.device?.id !== device.id)
-          throw new DomainError('run_active', '请先结束当前运行再把会话移到另一台电脑。');
+          throw new DomainError('run_active', phrase('service:session.moveRunActive'));
         broadcast({
           type: 'session.updated',
           session: store.move(command.sessionId, command.projectPath, device),
@@ -3158,6 +3318,7 @@ export function createProxyServer(options: ServerOptions) {
         sessions: store.list(),
         projects: store.projects(),
         historyId: store.historyId,
+        serverDeviceId: serverDevice.id,
         quota: currentQuota(),
         browser: {
           sessionId: peer.browser,
@@ -3166,6 +3327,7 @@ export function createProxyServer(options: ServerOptions) {
         },
       });
       send(peer, devices());
+      send(peer, { type: 'plugins', plugins: plugins.list() });
       return true;
     }
     const auth = authSchema.safeParse(value);
@@ -3177,8 +3339,7 @@ export function createProxyServer(options: ServerOptions) {
       send(peer, {
         type: 'connection.error',
         code: 'unauthorized',
-        message:
-          '服务凭据不正确。\n请核对安装时给出的服务凭据，注意不要带上首尾空格；在服务器上更换过凭据后要用新的。连续失败多次会被暂时拒绝。',
+        ...said(phrase('service:connection.unauthorized')),
       });
       peer.socket.close(4001, 'Unauthorized');
       return false;
@@ -3192,7 +3353,7 @@ export function createProxyServer(options: ServerOptions) {
       send(peer, {
         type: 'connection.error',
         code: 'version_mismatch',
-        message: `客户端与服务端（${version}）的版本不一致，需要升级其中一方。`,
+        ...said(phrase('service:connection.versionMismatch', { version })),
         service: version,
         client: held,
         ...(held?.version !== version && updates?.preparing
@@ -3240,22 +3401,16 @@ export function createProxyServer(options: ServerOptions) {
       ],
       projects: store.projects(),
       historyId: store.historyId,
+      serverDeviceId: serverDevice.id,
       quota: currentQuota(),
       ...(files?.state && auth.data.tunnel && options.tunnel ? { files: files.state } : {}),
     });
     send(peer, devices());
+    send(peer, { type: 'plugins', plugins: plugins.list() });
     // Every connection that asks has an execution channel of its own, to the computer it comes from.
     if (auth.data.tunnel && options.tunnel) {
-      peer.tunnel = new Tunnel(
-        options.tunnel,
-        store.directory,
-        peer.id,
-        (channelId) => {
-          if (peer.socket.readyState !== WebSocket.OPEN) return false;
-          send(peer, { type: 'tunnel.open', connectionId: peer.id, channelId });
-          return true;
-        },
-        () => peer.socket.close(4003, 'Tunnel closed'),
+      peer.tunnel = new Tunnel(options.tunnel, store.directory, peer.id, () =>
+        peer.socket.close(4003, 'Tunnel closed'),
       );
       track(
         peer.tunnel
@@ -3265,8 +3420,7 @@ export function createProxyServer(options: ServerOptions) {
             send(peer, {
               type: 'connection.error',
               code: 'tunnel_failed',
-              message:
-                '服务端没能准备好执行通道。\n请查看服务日志；数据目录不可写或服务器资源耗尽时会出现这种情况。',
+              ...said(phrase('service:connection.tunnelFailed')),
             });
             peer.socket.close(4003, 'Tunnel failed');
           }),
@@ -3275,11 +3429,11 @@ export function createProxyServer(options: ServerOptions) {
     }
     return true;
   }
-  // A connection whose first frame attaches it to a device's tunnel carries one SSH connection and nothing
+  // A connection whose first frame attaches it to a device's tunnel carries that tunnel's streams and nothing
   // else: it is no peer, receives no message and sends none. Only a wrong secret for a live tunnel counts
-  // against the address; a channel arriving after its tunnel ended is an ordinary race of disconnecting.
-  function attachChannel(peer: Peer, value: unknown) {
-    const attach = tunnelAttachSchema.safeParse(value);
+  // against the address; a carrier arriving after its tunnel ended is an ordinary race of disconnecting.
+  function attachCarrier(peer: Peer, value: unknown) {
+    const attach = tunnelCarrierSchema.safeParse(value);
     const tunnel = attach.success
       ? [...peers].find((owner) => owner.authenticated && owner.id === attach.data.connectionId)
           ?.tunnel
@@ -3295,8 +3449,8 @@ export function createProxyServer(options: ServerOptions) {
     }
     peers.delete(peer);
     peer.socket.removeAllListeners('message');
-    if (!tunnel.attach(attach.data.channelId, peer.socket)) {
-      peer.socket.close(TUNNEL_CLOSE.unknown, 'Unknown channel');
+    if (!tunnel.attachCarrier(peer.socket)) {
+      peer.socket.close(TUNNEL_CLOSE.unknown, 'Unknown tunnel');
       return false;
     }
     return true;
@@ -3356,16 +3510,140 @@ export function createProxyServer(options: ServerOptions) {
         })
         .catch((error: unknown) => {
           // What the device or ssh answered, which tells why: the user is shown it rather than a guess.
-          const said = error instanceof ProbeFailure ? error.message : '';
+          const answer = error instanceof ProbeFailure ? error.words : '';
           send(peer, {
             type: 'connection.error',
             code: 'ssh_failed',
-            message: `隧道已建立，但本机 SSH 服务没有执行探测命令。${said ? `\n本机答复：${said}` : ''}`,
+            ...said(
+              answer
+                ? phrase('service:connection.sshFailedSaid', { said: answer })
+                : phrase('service:connection.sshFailed'),
+            ),
           });
           peer.socket.close(4003, 'SSH probe failed');
         }),
       tunnelTasks,
     );
+  }
+  // The device's forwards, from the connection that carries its commands once that is ready; any other is closed,
+  // as for a registration out of turn.
+  function offerForwards(peer: Peer, forwards: ForwardOffer['forwards']) {
+    const tunnel = peer.tunnel;
+    if (!tunnel?.ssh) {
+      peer.socket.close(4002, 'Forwards before the channel was ready');
+      return;
+    }
+    track(
+      tunnel.offer(forwards).then((states) => {
+        if (!peers.has(peer) || peer.tunnel !== tunnel) return;
+        peer.forwardStates = { states, at: Date.now() };
+        send(peer, { type: 'forward.state', forwards: states });
+        announce();
+      }),
+      tunnelTasks,
+    );
+  }
+  // Claude's forward requests waiting for the user's answer, by request ID, one per computer at a time; and where
+  // the service takes them (forward-command.ts).
+  const forwardAsks = new Map<
+    string,
+    { peer: Peer; device: string; answer: (accepted?: boolean) => void }
+  >();
+  let forwardRequests: { close(): Promise<void> } | undefined;
+  // Puts a forward Claude asks for to the user, in the desktop client of the computer it is for, and says how it
+  // ended; once the user agreed, whether it listens. The computer is the session's own, or one a host name of
+  // `devices` names.
+  async function askForward(
+    value: unknown,
+    asking: (name: string) => void,
+    signal: AbortSignal,
+  ): Promise<ForwardOutcome> {
+    const { session, device: host } = (value ?? {}) as { session?: unknown; device?: unknown };
+    const parsed = forwardRequestSchema.safeParse(value);
+    if (
+      closing ||
+      !parsed.success ||
+      typeof session !== 'string' ||
+      (host !== undefined && typeof host !== 'string') ||
+      !/^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]{1,253}):\d{1,5}$/.test(parsed.data.target)
+    )
+      return { outcome: 'invalid' };
+    const request = parsed.data;
+    let title: string | undefined;
+    let own: string | undefined;
+    try {
+      const stored = store.get(session).session;
+      title = stored.title;
+      own = stored.device?.id === serverDevice.id ? undefined : stored.device?.id;
+    } catch {}
+    const bare = (host ?? 'device').replace(/-(?:pwsh|bash|zsh)$/, '');
+    let id = own;
+    if (bare !== 'device') {
+      const names = deviceHosts([...seats.values()].map((seat) => seat.place));
+      id = [...names].find(([, name]) => name === bare)?.[0];
+      if (!id) return { outcome: 'unknown' };
+    } else if (!own) return { outcome: 'own' };
+    const seat = seats.get(id!);
+    if (!seat || !seat.door) return { outcome: 'offline', ...(host ? { name: host } : {}) };
+    const name = seat.place.name;
+    const peer = [...seat.peers].findLast((other) => other.forwardConsent && peers.has(other));
+    if (!peer) return { outcome: 'unasked', name };
+    if (
+      seat.door.forwards().some((forward) => forward.port === request.port) ||
+      !(await portFree(request.port))
+    )
+      return { outcome: 'used', name };
+    if (signal.aborted || !peers.has(peer)) return { outcome: 'timeout', name };
+    // Checked after the wait above, so that two requests at once cannot both be put to the user.
+    if ([...forwardAsks.values()].some((ask) => ask.device === seat.device))
+      return { outcome: 'busy', name };
+    const requestId = randomUUID();
+    // The device may offer the forward before its answer arrives: what it offers from the request on counts.
+    const sent = Date.now();
+    const answer = await new Promise<'yes' | 'no' | 'late' | 'gone'>((resolve) => {
+      const done = (result: 'yes' | 'no' | 'late' | 'gone') => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', withdrawn);
+        forwardAsks.delete(requestId);
+        resolve(result);
+      };
+      const timer = setTimeout(() => done('late'), ANSWER_MS);
+      const withdrawn = () => done('late');
+      signal.addEventListener('abort', withdrawn);
+      forwardAsks.set(requestId, {
+        peer,
+        device: seat.device,
+        answer: (accepted) => done(accepted === undefined ? 'gone' : accepted ? 'yes' : 'no'),
+      });
+      send(peer, {
+        type: 'forward.request',
+        requestId,
+        ...request,
+        ...(title ? { session: { id: session, title } } : {}),
+      });
+      asking(name);
+    });
+    if (answer === 'late' && peers.has(peer)) send(peer, { type: 'forward.withdrawn', requestId });
+    if (answer !== 'yes')
+      return {
+        outcome: answer === 'no' ? 'declined' : answer === 'late' ? 'timeout' : 'offline',
+        name,
+      };
+    // The device saved the forward and offers its forwards again, through whichever connection carries its
+    // commands: how this one stands comes with that offer.
+    for (let waited = 0; waited < 15_000 && !signal.aborted; waited += 250) {
+      const current = seats.get(seat.device);
+      const carrier = current
+        ? [...current.peers].find((other) => other.tunnel && current.door?.uses(other.tunnel))
+        : undefined;
+      const stood =
+        carrier?.forwardStates && carrier.forwardStates.at >= sent
+          ? carrier.forwardStates.states.find((forward) => forward.port === request.port)
+          : undefined;
+      if (stood) return { outcome: stood.state, name };
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return { outcome: 'pending', name };
   }
   // Keystrokes, resizes and flow-control acknowledgments carry no request ID and get no response.
   function controlTerminal(peer: Peer, control: TerminalControl) {
@@ -3374,7 +3652,7 @@ export function createProxyServer(options: ServerOptions) {
       send(peer, {
         type: 'connection.error',
         code: 'terminal_inactive',
-        message: '终端已结束或属于另一连接。',
+        ...said(phrase('service:terminal.endedOrNotOwner')),
       });
       return;
     }
@@ -3410,7 +3688,7 @@ export function createProxyServer(options: ServerOptions) {
           requestId: command.requestId,
           ok: false,
           code: 'request_conflict',
-          message: '请求 ID 已被其他内容使用。',
+          ...said(phrase('service:request.conflict')),
         });
       return;
     }
@@ -3429,7 +3707,9 @@ export function createProxyServer(options: ServerOptions) {
           requestId: command.requestId,
           ok: false,
           code: error instanceof DomainError ? error.code : 'internal_error',
-          message: error instanceof DomainError ? error.message : '服务处理失败。',
+          ...(error instanceof DomainError
+            ? { message: error.message, ...(error.phrase && { phrase: error.phrase }) }
+            : said(phrase('service:failed'))),
         };
       },
     );
@@ -3441,11 +3721,13 @@ export function createProxyServer(options: ServerOptions) {
   }
   // The computer's place here, made when the first of its connections says which computer it is.
   function enter(peer: Peer) {
-    const device = deviceOf(peer).id;
+    const place = deviceOf(peer);
+    const device = place.id;
     let seat = seats.get(device);
     if (!seat) {
-      seat = { device, peers: new Set() };
+      seat = { device, place, peers: new Set() };
       seats.set(device, seat);
+      events.device('DeviceOnline', place);
       if (options.tunnel) {
         seat.door = new Door(options.tunnel, store.directory, device);
         seat.opening = seat.door.start();
@@ -3454,6 +3736,7 @@ export function createProxyServer(options: ServerOptions) {
     }
     clearTimeout(seat.away);
     seat.away = undefined;
+    seat.place = place;
     seat.peers.add(peer);
     return seat;
   }
@@ -3467,10 +3750,11 @@ export function createProxyServer(options: ServerOptions) {
     announce();
   }
   // Nothing more is kept for a computer: its runs end and its door closes.
-  function vacate(seat: Seat, reason: string) {
+  function vacate(seat: Seat, reason: Words) {
     clearTimeout(seat.away);
     if (seats.get(seat.device) !== seat) return;
     seats.delete(seat.device);
+    events.device('DeviceOffline', seat.place);
     for (const run of runs.values()) if (run.device === seat.device) cancel(run, reason);
     for (const terminal of terminals.values())
       if (terminal.device === seat.device) {
@@ -3480,11 +3764,14 @@ export function createProxyServer(options: ServerOptions) {
     if (seat.door) track(seat.door.close(), tunnelTasks);
     announce();
   }
-  // What belongs to the connection itself ends with it: its terminal, a sign-in it began, its tunnel. The runs
-  // of its computer go on. If no other connection of that computer is here they are given `graceMs` for one
-  // to come back, unless the client said it was leaving; nothing is replayed for a later connection either way.
+  // What belongs to the connection itself ends with it: its terminal, its tunnel. The runs of its computer go on.
+  // If no other connection of that computer is here they are given `graceMs` for one to come back, unless the
+  // client said it was leaving; nothing is replayed for a later connection either way. A sign-in goes on too: the
+  // person is in a browser meanwhile, where a phone may suspend the page or a laptop drop its network, and the
+  // link is shown again to the connection that comes back; the sign-in ends by itself after its timeout.
   function release(peer: Peer) {
     peers.delete(peer);
+    for (const ask of forwardAsks.values()) if (ask.peer === peer) ask.answer();
     peer.history?.cancel();
     if (login?.owner === peer) login.process.cancel();
     for (const item of poolLogins.values()) if (item.owner === peer) item.process.cancel();
@@ -3504,16 +3791,16 @@ export function createProxyServer(options: ServerOptions) {
         const waiting =
           [...runs.values()].some((run) => run.device === seat.device) ||
           [...terminals.values()].some((terminal) => terminal.device === seat.device);
-        const gone = options.claude
-          ? '连接断开，运行未重放；在途命令结果可能未知。'
-          : '连接断开，运行未重放。';
+        const gone = phrase(
+          options.claude ? 'service:stopped.disconnectedNative' : 'service:stopped.disconnected',
+        );
         if (peer.left || !waiting || !graceMs) vacate(seat, gone);
         else
           seat.away = setTimeout(
             () =>
               vacate(
                 seat,
-                `设备离线超过 ${Math.round(graceMs / 1000)} 秒，运行已停止；在途命令结果可能未知。`,
+                phrase('service:stopped.offline', { count: Math.round(graceMs / 1000) }),
               ),
             graceMs,
           );
@@ -3587,7 +3874,7 @@ export function createProxyServer(options: ServerOptions) {
           send(peer, {
             type: 'connection.error',
             code: 'invalid_json',
-            message: '消息必须是 JSON 文本。',
+            ...said(phrase('service:connection.invalidJson')),
           });
           socket.close(4002, 'Invalid frame');
           return;
@@ -3598,8 +3885,8 @@ export function createProxyServer(options: ServerOptions) {
           greeted = true;
           const kind = !peer.browser && (value as { type?: unknown } | null)?.type;
           if (
-            kind === 'tunnel.attach'
-              ? attachChannel(peer, value)
+            kind === 'tunnel.carrier'
+              ? attachCarrier(peer, value)
               : kind === 'files.attach'
                 ? attachFiles(peer, value)
                 : authenticate(peer, value)
@@ -3624,7 +3911,8 @@ export function createProxyServer(options: ServerOptions) {
             type === 'device' ||
             type === 'auth' ||
             type === 'web.auth' ||
-            (typeof type === 'string' && type.startsWith('tunnel.'))
+            (typeof type === 'string' &&
+              (type.startsWith('tunnel.') || type.startsWith('forward.')))
           ) {
             socket.close(4003, 'Browser execution frames are not allowed');
             return;
@@ -3633,6 +3921,17 @@ export function createProxyServer(options: ServerOptions) {
         const credentials = tunnelCredentialsSchema.safeParse(value);
         if (credentials.success) {
           registerTunnel(peer, credentials.data);
+          return;
+        }
+        const offer = forwardOfferSchema.safeParse(value);
+        if (offer.success) {
+          offerForwards(peer, offer.data.forwards);
+          return;
+        }
+        const answer = forwardAnswerSchema.safeParse(value);
+        if (answer.success) {
+          const ask = forwardAsks.get(answer.data.requestId);
+          if (ask?.peer === peer) ask.answer(answer.data.accepted);
           return;
         }
         const identity = deviceIdentitySchema.safeParse(value);
@@ -3646,6 +3945,7 @@ export function createProxyServer(options: ServerOptions) {
             name: peer.name,
             ...(identity.data.platform ? { platform: identity.data.platform } : {}),
           };
+          peer.forwardConsent = identity.data.forwardConsent === true;
           // With the line written when it closes, this tells which computer a connection was and how long it held.
           if (!closing)
             console.log(
@@ -3681,7 +3981,7 @@ export function createProxyServer(options: ServerOptions) {
           send(peer, {
             type: 'connection.error',
             code: 'invalid_command',
-            message: '请求格式无效。',
+            ...said(phrase('service:connection.invalidCommand')),
           });
           return;
         }
@@ -3692,7 +3992,7 @@ export function createProxyServer(options: ServerOptions) {
               requestId: command.data.requestId,
               ok: false,
               code: 'web_forbidden',
-              message: '浏览器不支持这项操作，请使用桌面客户端。',
+              ...said(phrase('service:request.browserUnsupported')),
             });
             return;
           }
@@ -3724,6 +4024,7 @@ export function createProxyServer(options: ServerOptions) {
       await releases.refresh();
       await files?.start();
       updates?.start();
+      plugins.start();
       if (usageReceiver)
         options.claude!.environment = {
           ...options.claude!.environment,
@@ -3734,6 +4035,14 @@ export function createProxyServer(options: ServerOptions) {
           if ([...peers].some((peer) => peer.poolClient) || runs.size)
             track(refreshPool([...runs.values()].some((run) => run.quotaWaiting)));
         }, 60_000);
+      if (options.tunnel)
+        forwardRequests = await listenForwardRequests(
+          forwardSocket(store.directory),
+          askForward,
+        ).catch((error: Error) => {
+          console.warn(`Claude's forward requests are not taken: ${error.message}`);
+          return undefined;
+        });
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
         server.listen(port, options.host ?? '127.0.0.1', () => {
@@ -3750,14 +4059,17 @@ export function createProxyServer(options: ServerOptions) {
       clearInterval(poolTimer);
       for (const item of poolLogins.values()) item.process.cancel();
       for (const controller of poolProbes.values()) controller.abort();
+      plugins.close();
       web.close();
       updates?.stop();
       login?.process.cancel();
       const terminalCleanup = Promise.all(
         [...terminals.values()].map((terminal) => terminal.process?.close()),
       );
-      for (const run of runs.values()) cancel(run, '服务停止，运行未重放。');
+      for (const run of runs.values()) cancel(run, phrase('service:stopped.serviceStopped'));
       for (const seat of seats.values()) clearTimeout(seat.away);
+      for (const ask of forwardAsks.values()) ask.answer();
+      const forwardsClosed = forwardRequests?.close();
       compactions.clear();
       const cleanup = [
         ...[...peers].map((peer) => peer.tunnel?.close()),
@@ -3772,6 +4084,7 @@ export function createProxyServer(options: ServerOptions) {
       await Promise.all([...tunnelTasks]);
       await Promise.all(cleanup);
       await usageReceiver?.close();
+      await forwardsClosed;
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

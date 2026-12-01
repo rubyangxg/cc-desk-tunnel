@@ -31,10 +31,12 @@ for (const modern of [true, false])
           return send({
             type: 'ready',
             protocolVersion: PROTOCOL_VERSION,
+            serverDeviceId: '00000000-0000-4000-8000-000000000001',
             version: '0.0.1',
             connectionId: randomUUID(),
             adapter: 'claude-code',
             features: modern ? ['quota-watch'] : [],
+            projects: [],
             sessions: [session],
           });
         if (message.type === 'quota.watch') watched.push(message.active);

@@ -167,6 +167,14 @@
   width: 26px;
   height: 26px;
 }
+/* The session's two folders on the service, at the end of the path. */
+.file-crumb-folders {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+  padding-left: 6px;
+}
 /* A long path is scrolled to its end (FilePanel.tsx), the last steps in view. */
 .file-crumb-list {
   display: flex;
@@ -582,7 +590,7 @@ dialog:has(.file-reader) {
   width: min(960px, calc(100vw - 48px));
 }
 .file-reader {
-  max-height: calc(100vh - 170px);
+  max-height: calc(100dvh - 210px);
   overflow: auto;
 }
 .file-transfers {

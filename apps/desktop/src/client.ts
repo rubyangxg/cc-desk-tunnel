@@ -7,6 +7,7 @@ import {
 } from '@cc-desk-tunnel/protocol';
 import type { EventPayload, HistoryPage } from '@cc-desk-tunnel/protocol';
 import { HistoryCache } from './historyCache.ts';
+import { say, t } from './i18n.ts';
 import type { Range } from './historyCache.ts';
 import type {
   AccountState,
@@ -18,6 +19,7 @@ import type {
   NativeMetrics,
   AccountQuota,
   ClientServerMessage as ServerMessage,
+  Plugin,
   Project,
   ServiceUpdate,
   Session,
@@ -52,7 +54,8 @@ type DataMessage = Extract<
       | 'session.snapshot'
       | 'web.settings.state'
       | 'web.totp.setup'
-      | 'web.certificate.state';
+      | 'web.certificate.state'
+      | 'plugin.log';
   }
 >;
 // Commands answered with a data frame, and the frame each one gets.
@@ -77,6 +80,8 @@ type Replies = {
   'web.certificate.get': 'web.certificate.state';
   'web.certificate.set': 'web.certificate.state';
   'web.certificate.reset': 'web.certificate.state';
+  'plugin.try': 'plugin.log';
+  'plugin.log': 'plugin.log';
 };
 
 type NewCommand = Command extends infer C
@@ -112,6 +117,7 @@ export class RequestInterruptedError extends Error {
       'usage.summary',
       'usage.query',
       'quota.watch',
+      'presence',
       'session.stats',
       'settings.get',
       'compaction.get',
@@ -119,20 +125,15 @@ export class RequestInterruptedError extends Error {
       'web.settings.get',
       'web.certificate.get',
       'service.update.check',
+      'plugin.log',
     ].includes(type);
-    super(
-      readOnly
-        ? '连接中断，上次读取未完成；连接恢复后可重试。'
-        : '连接中断；上次请求的确认未收到。任务可能仍在运行，请查看会话历史确认结果；不会自动重发。',
-    );
+    super(readOnly ? t('connection:interrupted.read') : t('connection:interrupted.request'));
     this.name = 'RequestInterruptedError';
     this.readOnly = readOnly;
   }
   describe(connected: boolean) {
     if (!connected) return this.message;
-    return this.readOnly
-      ? '连接已恢复；上次读取未完成，请重试。'
-      : '连接已恢复；上次请求的确认因断线未收到。任务可能仍在运行，请查看会话历史确认结果；不会自动重发。';
+    return this.readOnly ? t('connection:restored.read') : t('connection:restored.request');
   }
 }
 export class RequestTimeoutError extends Error {}
@@ -154,11 +155,15 @@ export type ClientState = {
   // The computer this client signed in as; a session's commands run on the one it is on.
   device: Device | null;
   browser: Extract<ServerMessage, { type: 'ready' }>['browser'] | null;
+  // The service's own computer, which the window names itself (see `deviceName`).
+  serverDeviceId: string | null;
   // The service's files as the file panel reaches them, where it offers them (see FilePanel.tsx).
   files: NonNullable<Extract<ServerMessage, { type: 'ready' }>['files']> | null;
   // The user's computers connected to the service now, and whether commands reach each yet. Another
   // computer's sessions can be worked on from here while it is listed and ready.
   devices: ConnectedDevice[];
+  // The service's plugins (see PluginSettings.tsx).
+  plugins: Plugin[];
   sessions: Session[];
   // The projects of all the user's computers, as the service keeps them.
   projects: Project[];
@@ -200,6 +205,10 @@ export type ClientState = {
   // What each session's background tasks last said of themselves, by task: kept while the window is open
   // and nowhere else.
   progress: Record<string, Record<string, TaskProgress>>;
+  // How the forwards this computer offered stand on the service, as it last said, while this window's connection
+  // carries its commands (see ForwardSettings.tsx); and a forward Claude asks for, waiting for the user's answer.
+  forwardStates: Extract<ServerMessage, { type: 'forward.state' }>['forwards'] | null;
+  forwardRequest: Extract<ServerMessage, { type: 'forward.request' }> | null;
 };
 export type TaskProgress = Extract<EventPayload, { type: 'native.progress' }>;
 export type ConnectedDevice = Extract<ServerMessage, { type: 'devices' }>['devices'][number];
@@ -214,8 +223,10 @@ export class ProxyClient {
     connectionId: null,
     device: null,
     browser: null,
+    serverDeviceId: null,
     files: null,
     devices: [],
+    plugins: [],
     sessions: [],
     projects: [],
     events: {},
@@ -242,6 +253,8 @@ export class ProxyClient {
     setupToken: null,
     compaction: null,
     progress: {},
+    forwardStates: null,
+    forwardRequest: null,
   };
   results = new Map<string, DataMessage>();
   private historyParts = new Map<
@@ -307,6 +320,8 @@ export class ProxyClient {
       following?: ServerMessage[];
       done?: Promise<Response>;
       command?: NewCommand;
+      // A page of history read for a reader that keeps it itself (see `earlierPages`).
+      collect?: (page: HistoryPage) => void;
     }
   >();
   // The history read before, kept on disk; and the sessions being shown from it while the service is asked.
@@ -339,13 +354,13 @@ export class ProxyClient {
       address.search ||
       address.hash
     )
-      throw new Error('请输入不含凭据的 WebSocket 服务地址。');
+      throw new Error(t('connection:invalidUrl'));
     if (
       !['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname) ||
       address.protocol !== 'ws:'
     )
-      throw new Error('当前离线原型仅连接本机环回服务。');
-    if (token.trim().length < 24) throw new Error('服务凭据至少 24 个字符。');
+      throw new Error(t('connection:loopbackOnly'));
+    if (token.trim().length < 24) throw new Error(t('connection:tokenTooShort'));
     this.start({
       url: address.toString(),
       token: token.trim(),
@@ -376,6 +391,7 @@ export class ProxyClient {
       files: null,
       projects: [],
       devices: [],
+      plugins: [],
       error: null,
       release: null,
       service: null,
@@ -412,7 +428,7 @@ export class ProxyClient {
       address.search ||
       address.hash
     )
-      throw new Error('浏览器只能连接当前服务。');
+      throw new Error(t('connection:browserSameService'));
     this.disconnect();
     this.disk = new HistoryCache(`history:${address.href}`);
     this.opening.clear();
@@ -434,6 +450,7 @@ export class ProxyClient {
       files: null,
       projects: [],
       devices: [],
+      plugins: [],
       error: null,
       sessions: [],
       events: {},
@@ -467,7 +484,8 @@ export class ProxyClient {
             status: 'reconnecting',
             connectionId: null,
             devices: [],
-            error: '暂时无法连接服务，正在重试。',
+            plugins: [],
+            error: t('connection:retrying'),
           });
           this.retryTimer = setTimeout(
             () => {
@@ -500,7 +518,7 @@ export class ProxyClient {
           status: 'disconnected',
           retry: null,
           connectionId: null,
-          error: error instanceof Error ? error.message : '本机连接准备失败。',
+          error: error instanceof Error ? error.message : t('connection:localFailed'),
         });
       },
     );
@@ -535,7 +553,7 @@ export class ProxyClient {
         if (message.type === 'ready' && message.protocolVersion !== protocolVersion)
           throw new Error('Unexpected service protocol');
       } catch {
-        this.update({ error: '服务消息格式不兼容，已断开连接。' });
+        this.update({ error: t('connection:incompatibleMessage') });
         this.credentials = null;
         socket.close();
         return;
@@ -581,7 +599,7 @@ export class ProxyClient {
           )
             throw new Error('History page does not match request');
         } catch {
-          this.update({ error: '历史消息格式不兼容，已断开连接。' });
+          this.update({ error: t('connection:incompatibleHistory') });
           this.credentials = null;
           socket.close();
           return;
@@ -690,6 +708,7 @@ export class ProxyClient {
           retry: null,
           connectionId: message.connectionId,
           browser: message.browser ?? null,
+          serverDeviceId: message.serverDeviceId,
           files: message.files ?? null,
           sessions: message.sessions,
           projects: message.projects ?? [],
@@ -723,7 +742,14 @@ export class ProxyClient {
         if (message.ok) request.resolve(message);
         else {
           this.results.delete(message.requestId);
-          request.reject(new RequestRejectedError(message.code, message.message ?? '请求失败。'));
+          request.reject(
+            new RequestRejectedError(
+              message.code,
+              message.phrase
+                ? say(message.phrase, message.message)
+                : (message.message ?? t('connection:requestFailed')),
+            ),
+          );
         }
       } else if (message.type === 'connection.error') {
         // Retry authentication once, before any session command can be sent. A new
@@ -733,7 +759,9 @@ export class ProxyClient {
           socket.close();
           return;
         }
-        this.update({ error: message.message });
+        this.update({
+          error: message.phrase ? say(message.phrase, message.message) : message.message,
+        });
         if (message.code === 'unauthorized' && credentials.browser) credentials.browser();
         if (message.code === 'version_mismatch')
           this.update({
@@ -772,7 +800,8 @@ export class ProxyClient {
         message.type === 'instructions.state' ||
         message.type === 'web.settings.state' ||
         message.type === 'web.totp.setup' ||
-        message.type === 'web.certificate.state'
+        message.type === 'web.certificate.state' ||
+        message.type === 'plugin.log'
       ) {
         if (this.pending.has(message.requestId)) this.results.set(message.requestId, message);
       } else if (message.type === 'compaction.state') {
@@ -783,7 +812,7 @@ export class ProxyClient {
         const { type: _type, client, ...update } = message;
         this.update(
           update.state === 'restarting'
-            ? { update, error: `服务端已升级到 ${update.latest}，正在重启，稍候会自动重新连接。` }
+            ? { update, error: t('connection:serviceRestarting', { version: update.latest ?? '' }) }
             : { update, ...(client && { release: client.version }) },
         );
       } else if (message.type === 'pool.state') {
@@ -814,6 +843,15 @@ export class ProxyClient {
         });
       } else if (message.type === 'devices') {
         this.update({ devices: message.devices });
+      } else if (message.type === 'forward.state') {
+        this.update({ forwardStates: message.forwards });
+      } else if (message.type === 'forward.request') {
+        this.update({ forwardRequest: message });
+      } else if (message.type === 'forward.withdrawn') {
+        if (this.state.forwardRequest?.requestId === message.requestId)
+          this.update({ forwardRequest: null });
+      } else if (message.type === 'plugins') {
+        this.update({ plugins: message.plugins });
       } else if (message.type === 'projects') {
         this.update({ projects: message.projects });
       } else if (message.type === 'session.updated') {
@@ -854,6 +892,20 @@ export class ProxyClient {
         }
         this.flushStream();
         const request = this.pending.get(message.requestId);
+        // A page read for a reader of its own goes on disk as any page does, and is shown nowhere.
+        if (request?.collect) {
+          this.disk.write(message.session.id, message.events, covered(message, request.command));
+          clearTimeout(request.timer);
+          this.pending.delete(message.requestId);
+          request.collect(message);
+          request.resolve({
+            type: 'response',
+            requestId: message.requestId,
+            ok: true,
+            sessionId: message.session.id,
+          });
+          return;
+        }
         if (
           !request ||
           !this.cacheOrder.includes(message.session.id) ||
@@ -943,6 +995,8 @@ export class ProxyClient {
         this.open(fallback);
         return;
       }
+      // The service forgets a request and the forwards of a connection that ended.
+      this.update({ forwardRequest: null, forwardStates: null });
       if (
         !this.credentials ||
         !this.credentials.reconnect ||
@@ -954,7 +1008,7 @@ export class ProxyClient {
           status: 'disconnected',
           retry: null,
           connectionId: null,
-          error: this.state.error ?? (nativeClosed ? '原生连接已结束，请重新连接。' : null),
+          error: this.state.error ?? (nativeClosed ? t('connection:nativeEnded') : null),
           setupToken: null,
         });
         return;
@@ -1257,6 +1311,29 @@ export class ProxyClient {
       }
     }
   }
+  // The pages of a session's history before `before`, newest first, for a reader that keeps what it reads itself,
+  // such as an export: the disk's where it holds them, the service's for the rest, which go on disk as any page does.
+  // None of it is shown, so a long history is read without the conversation being laid out again at every page.
+  async *earlierPages(sessionId: string, before: number): AsyncGenerator<SessionEvent[]> {
+    for (;;) {
+      const held = this.disk.ready ? await this.disk.earlier(sessionId, before) : null;
+      let page: { events: SessionEvent[]; hasEarlier: boolean } | undefined;
+      if (held && 'events' in held) page = held;
+      else {
+        const after = held?.after ?? 0;
+        await this.request(
+          { type: 'session.history', sessionId, beforeSequence: before, afterSequence: after },
+          (read) => {
+            page = { events: read.events, hasEarlier: read.hasEarlier || !!after };
+          },
+        );
+      }
+      if (!page?.events.length) return;
+      yield page.events;
+      if (!page.hasEarlier) return;
+      before = page.events[0]!.sequence;
+    }
+  }
   select(sessionId: string) {
     if (this.state.selectedId === sessionId && this.state.history[sessionId]?.loading) return;
     this.cancelHistory();
@@ -1335,6 +1412,13 @@ export class ProxyClient {
     if (selected && (!sessionId || selected === sessionId)) this.select(selected);
   }
 
+  // The user's answer to the forward Claude asked for; the request is gone from the window either way.
+  answerForward(requestId: string, accepted: boolean) {
+    if (this.state.forwardRequest?.requestId === requestId) this.update({ forwardRequest: null });
+    if (this.socket?.readyState === WebSocket.OPEN)
+      this.socket.send(JSON.stringify({ type: 'forward.answer', requestId, accepted }));
+  }
+
   // A browser's user is still there; its login's idle time starts over.
   markActive() {
     if (!this.state.browser || this.socket?.readyState !== WebSocket.OPEN) return false;
@@ -1350,16 +1434,18 @@ export class ProxyClient {
     const response = await this.request(command, true, progress);
     const result = this.results.get(response.requestId);
     this.results.delete(response.requestId);
-    if (!result) throw new Error('服务没有返回数据。');
+    if (!result) throw new Error(t('connection:noData'));
     return result as Extract<ServerMessage, { type: Replies[T] }>;
   }
   async request(
     command: NewCommand,
-    capture = false,
+    capture: boolean | ((page: HistoryPage) => void) = false,
     progress?: (received: number, total: number) => void,
   ): Promise<Response> {
+    const collect = typeof capture === 'function' ? capture : undefined;
+    const capturePage = capture === true;
     if (this.state.status !== 'connected' || this.socket?.readyState !== WebSocket.OPEN)
-      throw new Error('服务未连接。');
+      throw new Error(t('connection:notConnected'));
     const requestId = crypto.randomUUID();
     const historyRead = ['session.subscribe', 'session.history'].includes(command.type);
     const done = new Promise<Response>((resolve, reject) => {
@@ -1372,10 +1458,10 @@ export class ProxyClient {
         reject(
           new RequestTimeoutError(
             historyRead
-              ? '读取会话历史超时。'
+              ? t('connection:historyTimeout')
               : command.type === 'message.enqueue'
-                ? '排队请求超时；请查看待发送队列及历史确认结果，未自动重发。'
-                : '请求超时；请查看历史确认结果，未自动重发。',
+                ? t('connection:queueTimeout')
+                : t('connection:timeout'),
           ),
         );
       };
@@ -1385,7 +1471,10 @@ export class ProxyClient {
         command.type.startsWith('account.') ||
         command.type.startsWith('service.')
           ? 30000
-          : 10000;
+          : // A trial waits for the plugin's commands, which it lets run for a minute.
+            command.type === 'plugin.try'
+            ? 70000
+            : 10000;
       const timer = setTimeout(timeout, wait);
       const renew = historyRead
         ? () => {
@@ -1401,7 +1490,8 @@ export class ProxyClient {
         reject,
         timer,
         type: command.type,
-        capture,
+        capture: capturePage,
+        collect,
         command,
         ...('sessionId' in command ? { sessionId: command.sessionId } : {}),
         renew,
@@ -1438,9 +1528,9 @@ export class ProxyClient {
         .filter((request) => request.sessionId === sessionId)
         .map((request) => request.done),
     );
-    if (this.state.selectedId !== sessionId) throw new Error('已切换会话，读取取消。');
+    if (this.state.selectedId !== sessionId) throw new Error(t('connection:switched'));
     if (this.state.history[sessionId]?.needsReload)
-      throw new Error('会话历史尚未完整加载，请重新打开会话后重试。');
+      throw new Error(t('connection:historyIncomplete'));
   }
   private cancelHistory(sessionId?: string) {
     for (const [requestId, request] of this.pending) {
@@ -1465,7 +1555,9 @@ export class ProxyClient {
             },
           },
         });
-      request.reject(Object.assign(new Error('历史读取已取消。'), { name: 'AbortError' }));
+      request.reject(
+        Object.assign(new Error(t('connection:historyCancelled')), { name: 'AbortError' }),
+      );
     }
   }
 }

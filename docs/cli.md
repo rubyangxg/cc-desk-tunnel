@@ -12,12 +12,12 @@
 
 ```powershell
 # Windows，在 PowerShell 里运行：装到 %LOCALAPPDATA%\Programs\ccdt，并加入当前用户的 PATH
-irm https://raw.githubusercontent.com/sun168567/cc-desk-tunnel/main/deploy/install-ccdt.ps1 | iex
+irm https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.ps1 | iex
 ```
 
 ```bash
 # macOS、Linux：装到 ~/.local/share/ccdt，命令为 ~/.local/bin/ccdt
-curl -fsSL https://raw.githubusercontent.com/sun168567/cc-desk-tunnel/main/deploy/install-ccdt.sh | sh
+curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.sh | sh
 ```
 
 脚本从发布页下载这个系统的包，按发布页的 `SHA256SUMS` 校验后，运行包里的安装脚本。Windows 上运行命令的窗口装完就能用 `ccdt`；macOS、Linux 上 `~/.local/bin` 不在 PATH 里时，安装脚本把它写进 shell 的配置文件（zsh 为 `~/.zshrc`，bash 为 `~/.bashrc`，macOS 的 bash 为 `~/.bash_profile`，其他为 `~/.profile`），新开的终端窗口就能用。
@@ -25,11 +25,11 @@ curl -fsSL https://raw.githubusercontent.com/sun168567/cc-desk-tunnel/main/deplo
 `ccdt` 要与服务端**同一版本**。脚本默认装最新的正式版；服务端是别的版本时，先指定版本再运行，例如：
 
 ```powershell
-$env:CCDT_VERSION = '0.3.9'; irm https://raw.githubusercontent.com/sun168567/cc-desk-tunnel/main/deploy/install-ccdt.ps1 | iex
+$env:CCDT_VERSION = '0.3.9'; irm https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.ps1 | iex
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sun168567/cc-desk-tunnel/main/deploy/install-ccdt.sh | CCDT_VERSION=0.3.9 sh
+curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.sh | CCDT_VERSION=0.3.9 sh
 ```
 
 装错了版本也不要紧：连接时 `ccdt` 会提示版本不一致，并问你是否换成服务端的版本。设置 `CCDT_DOWNLOAD_ONLY=1` 时，脚本只把校验过的包解压到当前目录，不安装。
@@ -122,7 +122,7 @@ ccdt login
 
 `ccdt online` 不开终端，只让这台电脑在线：登录服务端、启动本机的 SSH 服务和执行通道，然后一直等着，断线自动重连（间隔逐渐拉长，最长一分钟），按 Ctrl+C 结束。它在线期间，你的会话（图形客户端、浏览器或别处的 `ccdt` 里的）都能让 Claude 在这台电脑上执行命令，与图形客户端开着时相同；凭据被拒或版本不一致时它会退出。
 
-它在线时，在这台电脑上打开 `ccdt` 会话不再自己启动 SSH 服务，直接用它的执行通道，所以进入得更快；它中途退出了，打开着的终端在几秒内自动换成自己的通道，Claude Code 照常运行。
+同一台电脑对同一服务端只用一条执行通道，图形客户端优先，其次 `ccdt online`：它们连着时，在这台电脑上打开 `ccdt` 会话不再自己启动 SSH 服务，直接用它们的通道，所以进入得更快；图形客户端开着时 `ccdt online` 也只登录不开通道。持有通道的一方中途退出了，其余的在几秒内自动换成自己的通道，Claude Code 照常运行。
 
 适合没有图形界面的服务器：登录一次后让它在后台运行。
 
@@ -153,6 +153,19 @@ WantedBy=default.target
 Start-Process ccdt -ArgumentList online -WindowStyle Hidden
 ```
 
+## 端口转发
+
+让服务器上的程序（包括 Claude）经服务器回环上的端口，访问这台电脑能到达的地址，比如本机的开发服务器或局域网里的数据库。规则保存在这台电脑，与图形客户端设置里的“端口转发”是同一份，按服务端分开；由持有执行通道的程序（图形客户端或 `ccdt online`）登记，随它启停。总开关默认关闭。
+
+```bash
+ccdt forward                                  # 列出规则和总开关
+ccdt forward add 8080 127.0.0.1:3000 web      # 服务器 127.0.0.1:8080 → 本机 127.0.0.1:3000
+ccdt forward on                               # 打开；off 关闭
+ccdt forward remove web                       # 按名称或端口删除
+```
+
+添加和打开要在终端里由人确认，从脚本或经 ssh 调用会被拒绝。Claude 要转发时在服务器上运行 `forward`，由用户在图形客户端的弹窗里同意，见帮助里的“端口转发”。
+
 ## 供程序和其他 agent 使用
 
 其他 agent（Codex、Gemini CLI、DeepSeek Harness 等）和脚本可以把任务交给服务端上的 Claude：派发、查看进度、中途追加指示、处理审批、等结果。它们只需要会运行命令，经的是这台电脑上已登录的 `ccdt`，不用另配凭据，也不用了解服务端和多台电脑的关系。任务就是普通会话，图形客户端里能看到它在做什么，也能插话和审批。
@@ -171,7 +184,7 @@ ccdt -p "…" --permission-mode acceptEdits --model sonnet --effort high
 
 | 命令 | 作用 |
 | --- | --- |
-| `ccdt status <会话>` | 在做什么、在等什么 |
+| `ccdt status <会话>` | 在做什么、在等什么、任务清单做到哪 |
 | `ccdt wait <会话> [--timeout 秒]` | 等到这一轮结束，或 Claude 等人批准、回答 |
 | `ccdt tell <会话> "补充"` | 追加指示：Claude 正在做时加进这一轮，用来中途纠偏 |
 | `ccdt approve <会话>` · `ccdt deny <会话> ["意见"]` | 批准或拒绝 Claude 等待的请求，再等到它下次停下；计划被拒时，意见是让它怎么改 |
@@ -209,7 +222,7 @@ Windows 上 acpx 只接受可执行文件，写 `ccdt` 自带的 node 和脚本�
 
 | 分组 | 设置 | 保存在 |
 | --- | --- | --- |
-| 本机 | 连接服务器、本机 SSH 服务启动、执行通道就绪的等待时间 | `ccdt` 自己的设置文件，只影响 `ccdt` |
+| 本机 | `ccdt` 的语言（默认跟随系统：`LANG` 等环境变量），连接服务器、本机 SSH 服务启动、执行通道就绪的等待时间 | `ccdt` 自己的设置文件，只影响 `ccdt` |
 | 服务端 | 缓存过期前自动压缩（开关、空闲时间、上下文大小）、浏览器访问的开关 | 服务端，与图形客户端相同 |
 | Claude Code | 云端 Claude Code 的常用设置，与图形客户端“CLI 设置”的各项相同 | 云端 CLI 的用户设置文件 |
 

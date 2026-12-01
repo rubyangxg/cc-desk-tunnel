@@ -157,6 +157,7 @@ test(
       dataDir: sftpPath(f.directory),
       home: sftpPath((await import('node:os')).homedir()),
       protected: false,
+      claude: sftpPath(join(f.directory, 'home', '.claude')),
     });
     const accountConfig = join(f.directory, 'accounts', 'isolated', 'config');
     mkdirSync(accountConfig, { recursive: true });

@@ -4,6 +4,9 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { failureText } from '../electron/words.mjs';
+// What a failure says, in the catalogs' source language: the tests read its words.
+const told = (pattern) => (error) => pattern.test(failureText(error));
 
 const connections = createRequire(import.meta.url)('../electron/connections.cjs');
 const profile = (context) => {
@@ -23,9 +26,9 @@ test('the first connection leads the list and keeps the program profile', (conte
   assert.ok(existsSync(connections.directory(base, work.id)));
   connections.rename(base, '', '个人');
   assert.deepEqual(connections.list(base), [{ id: '', name: '个人' }, work]);
-  assert.throws(() => connections.create(base, '个人'), /同名/);
-  assert.throws(() => connections.rename(base, work.id, ''), /名称/);
-  assert.throws(() => connections.rename(base, 'missing0', '别的'), /不存在/);
+  assert.throws(() => connections.create(base, '个人'), told(/同名/));
+  assert.throws(() => connections.rename(base, work.id, ''), told(/名称/));
+  assert.throws(() => connections.rename(base, 'missing0', '别的'), told(/不存在/));
 });
 
 test('a command line names only a connection that is in the list', (context) => {
@@ -43,7 +46,7 @@ test('a connection is removed with its profile, unless its window is open', (con
   writeFileSync(join(connections.directory(base, id), 'drafts.json'), '{}');
   connections.mark(base, id, true);
   assert.equal(connections.running(base, id), true);
-  assert.throws(() => connections.remove(base, id), /还开着/);
+  assert.throws(() => connections.remove(base, id), told(/还开着/));
   // What it has running is told to the other connections, not to itself.
   connections.mark(base, id, true, [{ id: 's1', folder: 'D:\\work' }, { folder: 1 }]);
   assert.deepEqual(connections.busy(base, ''), [
@@ -53,7 +56,7 @@ test('a connection is removed with its profile, unless its window is open', (con
   connections.mark(base, id, false);
   assert.equal(connections.running(base, id), false);
   assert.deepEqual(connections.busy(base, ''), []);
-  assert.throws(() => connections.remove(base, ''), /不存在/);
+  assert.throws(() => connections.remove(base, ''), told(/不存在/));
   connections.remove(base, id);
   assert.equal(existsSync(connections.directory(base, id)), false);
   assert.deepEqual(connections.list(base), [{ id: '', name: '主连接' }]);

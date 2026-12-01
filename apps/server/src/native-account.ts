@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { spawn as spawnPty } from 'node-pty';
 import headless from '@xterm/headless';
+import { phrase, type Words } from '@cc-desk-tunnel/i18n';
 import type { AccountState } from '@cc-desk-tunnel/protocol';
+import { DomainError } from './errors.ts';
 import { definedEnvironment } from './native-terminal.ts';
 import type { TerminalSpawner } from './native-terminal.ts';
 import { statusFailure } from './diagnostics.ts';
@@ -61,9 +63,38 @@ export async function accountStatus(executable: string, environment?: NodeJS.Pro
   }
 }
 export async function accountLogout(executable: string, environment?: NodeJS.ProcessEnv) {
-  if ((await run(executable, ['auth', 'logout'], environment)).code !== 0)
-    throw new Error('Logout failed');
+  const result = await run(executable, ['auth', 'logout'], environment);
+  if (result.code !== 0)
+    throw new DomainError(
+      'logout_failed',
+      result.stdout.trim() || phrase('service:account.logoutExit', { code: String(result.code) }),
+    );
+  // Official logout clears stored sign-ins, but leaves tokens supplied through settings.env in effect.
   configureSetupToken(null, settingsPath(environment?.CLAUDE_CONFIG_DIR));
+}
+
+// A setup token as `claude setup-token` shows it. What a person pastes is checked against it, since the CLI takes
+// any text as a bearer token and only the first request finds out: the authorization page's code (`code#state`)
+// pasted there instead is the likely mistake.
+const tokenText = 'sk-ant-oat\\d{2}-[A-Za-z0-9_-]+';
+const isSetupToken = (token: string) => new RegExp(`^${tokenText}$`).test(token);
+export function checkSetupToken(token: string) {
+  if (isSetupToken(token)) return;
+  throw token.includes('#')
+    ? new DomainError('token_is_code', phrase('service:account.codeNotToken'))
+    : new DomainError('token_invalid', phrase('service:account.tokenInvalid'));
+}
+
+// A token saved before pasted ones were checked may be no token at all, and every request then fails with 401
+// "Invalid bearer token" without saying why; the account page tells it.
+export function savedTokenMalformed(path = settingsPath()) {
+  try {
+    const token = (readSettingsFile(path).env as Record<string, unknown> | undefined)
+      ?.CLAUDE_CODE_OAUTH_TOKEN;
+    return typeof token === 'string' && !isSetupToken(token);
+  } catch {
+    return false;
+  }
 }
 
 export function configureSetupToken(token: string | null, path = settingsPath()) {
@@ -82,7 +113,7 @@ export function configureSetupToken(token: string | null, path = settingsPath())
 export class NativeLogin {
   url: Promise<string>;
   readonly method: 'browser' | 'setup-token';
-  error?: string;
+  error?: Words;
   private process: ReturnType<TerminalSpawner>;
   private output = '';
   private timer: ReturnType<typeof setTimeout>;
@@ -144,7 +175,7 @@ export class NativeLogin {
     );
     this.timer = setTimeout(
       () => {
-        this.error = '等待官方授权超时，请重新获取链接。';
+        this.error = phrase('service:account.authTimeout');
         try {
           this.process.kill();
         } catch {}
@@ -161,9 +192,11 @@ export class NativeLogin {
           if (output.trim()) this.output = output;
           const link = /https:\/\/\S+(?=\s)/.exec(output);
           if (link) found(link[0]);
+          // The line after it is required too, so a token whose line is still being drawn is not taken.
           setupToken =
-            /Your OAuth token[^\n]*\n\s*(sk-ant-oat01-[A-Za-z0-9_-]+)(?=\s)/.exec(output)?.[1] ??
-            setupToken;
+            new RegExp(
+              `Your OAuth token[^\\n]*\\n\\s*(${tokenText})[ ]*\\n\\s*Store this token`,
+            ).exec(output)?.[1] ?? setupToken;
           // Once it has shown the token the command has nothing left to ask, but it ends only after reporting its
           // usage, which a server whose network holds that up can wait on for a long time. The token is taken then.
           if (setupToken && !exited)
@@ -217,16 +250,16 @@ export class NativeLogin {
         // Only redact secrets; preserve the CLI's explanation, including multiline network and policy errors.
         let output = this.output
           .replace(controlSequences, '')
-          .replace(/sk-ant-oat01-[A-Za-z0-9_-]+/g, '[令牌已省略]');
-        if (this.submitted?.code) output = output.replaceAll(this.submitted.code, '[授权码已省略]');
+          .replace(/sk-ant-oat01-[A-Za-z0-9_-]+/g, '[token]');
+        if (this.submitted?.code) output = output.replaceAll(this.submitted.code, '[code]');
         const errorAt = output.lastIndexOf('OAuth error:');
         if (errorAt >= 0) output = output.slice(errorAt).split('Press Enter to retry.')[0];
         this.error =
           exitCode === 0
-            ? '官方 setup-token 已成功退出，但未能从输出读取令牌，请核对 CLI 版本和输出格式。'
-            : output.trim() || `官方登录命令异常退出（退出码 ${exitCode}），未提供错误输出。`;
+            ? phrase('service:account.tokenUnread')
+            : output.trim() || phrase('service:account.loginExit', { code: String(exitCode) });
       }
-      failed(new Error(this.error ?? '官方登录命令在给出授权链接前已结束。'));
+      failed(new DomainError('login_failed', this.error ?? phrase('service:account.noLink')));
       this.output = '';
       screen?.dispose();
       exit(succeeded, token);
@@ -266,10 +299,13 @@ export class NativeLogin {
         .filter((line) => line && !/[█░▓▄]/.test(line))
         .slice(-4)
         .join(' ')
-        .replace(/https:\/\/\S+/g, '[链接]')
-        .replaceAll(code, '[授权码已省略]')
-        .replace(/sk-ant-oat01-[A-Za-z0-9_-]+/g, '[令牌已省略]');
-      this.error = `${Math.round(this.answerMs / 1000)} 秒未拿到令牌，请重新生成链接。${shown ? `（官方命令：${shown.slice(0, 300)}）` : ''}`;
+        .replace(/https:\/\/\S+/g, '[link]')
+        .replaceAll(code, '[code]')
+        .replace(/sk-ant-oat01-[A-Za-z0-9_-]+/g, '[token]');
+      const count = Math.round(this.answerMs / 1000);
+      this.error = shown
+        ? phrase('service:account.noTokenSaid', { count, said: shown.slice(0, 300) })
+        : phrase('service:account.noToken', { count });
       try {
         this.process.kill();
       } catch {}

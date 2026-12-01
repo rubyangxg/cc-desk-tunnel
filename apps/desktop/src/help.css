@@ -1058,6 +1058,47 @@
   color: var(--muted);
   font-size: 12px;
 }
+.fig-approval-safety {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--warn-text);
+  font-size: 12.5px;
+}
+.fig-approval-safety > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+.fig-approval-safety span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fig-approval-safety small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.fig-approval-foot .fig-approval-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn-text);
+  font-variant-numeric: tabular-nums;
+}
+.fig-approval-countdown svg {
+  width: 13px;
+  height: 13px;
+}
+.fig-approval-countdown u {
+  color: var(--accent);
+  text-decoration: none;
+}
 .fig-pill {
   display: inline-flex;
   align-items: center;
@@ -1338,6 +1379,204 @@
 .fig-quota-row b {
   font-weight: 600;
   text-align: right;
+}
+.fig-sync {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+  align-items: center;
+  background: var(--surface);
+}
+.fig-sync-side {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.fig-sync-side p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.fig-sync-side.server {
+  border-color: var(--accent);
+}
+.fig-sync-side small {
+  display: block;
+  margin-top: 8px;
+  color: var(--accent-strong);
+  font-size: 12px;
+}
+.fig-files {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fig-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.fig-files code {
+  font-size: 12px;
+}
+.fig-sync-arrow {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.fig-sync-arrow svg {
+  width: 22px;
+  height: 22px;
+}
+.fig-export {
+  max-width: 380px;
+  margin: 0 auto;
+  background: var(--surface);
+}
+.fig-dialog-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.fig-label {
+  margin: 10px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fig-range {
+  display: flex;
+  gap: 6px;
+}
+.fig-range span {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.fig-answer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.fig-range span.current {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.fig-notify {
+  display: grid;
+  gap: 8px;
+  max-width: 460px;
+  margin: 0 auto;
+  background: var(--surface);
+}
+.fig-notify-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  font-size: 12.5px;
+}
+.fig-notify-row > span:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fig-notify-row svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.fig-notify-arrow {
+  color: var(--faint);
+}
+.fig-notify-to {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.fig-notify-row.quiet > span:first-child {
+  color: var(--muted);
+}
+.fig-folders {
+  max-width: 420px;
+  margin: 0 auto;
+  background: var(--surface);
+}
+.fig-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+}
+.fig-crumb span {
+  flex: 1;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fig-crumb i {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-s);
+  background: var(--selected);
+  color: var(--accent-strong);
+}
+.fig-folders-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fig-folders-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.help-target-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.help-target-why {
+  color: var(--faint);
+  font-size: 12px;
+}
+.fig-tasks {
+  max-width: 420px;
+  margin: 0 auto;
+}
+.fig-tasks .task-checklist {
+  margin: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.fig-message-box {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--surface);
+  color: var(--faint);
 }
 .fig-quota-note {
   margin: 10px 0 0;

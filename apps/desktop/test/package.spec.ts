@@ -55,7 +55,7 @@ test('packaged exe runs without development dependencies and reclaims bundled re
   env.PATH = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;
   const application = await _electron.launch({
     executablePath,
-    args: ['--smoke-test', `--user-data-dir=${join(directory, 'profile')}`],
+    args: ['--smoke-test', '--lang=zh-CN', ...connectionArgs(join(directory, 'profile'))],
     cwd: directory,
     env,
   });
@@ -97,6 +97,19 @@ test('packaged exe runs without development dependencies and reclaims bundled re
       await page.getByLabel('服务凭据', { exact: true }).fill(connection.token);
       await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
       await expect(page.locator('.connection-status')).toContainText('已连接', { timeout: 45000 });
+      await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show());
+      // The connection started once more shows its window and goes: one window to a connection.
+      await new Promise<void>((accept, reject) => {
+        execFile(
+          executablePath,
+          ['--smoke-test', '--lang=zh-CN', ...connectionArgs(join(directory, 'profile'))],
+          { env, windowsHide: true, timeout: 10000 },
+          (error) => (error ? reject(error) : accept()),
+        );
+      });
+      expect(
+        await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length),
+      ).toBe(1);
       const components = await componentProcesses(resources);
 
       expect(components.some((row) => row.Name === 'sshd.exe')).toBe(true);

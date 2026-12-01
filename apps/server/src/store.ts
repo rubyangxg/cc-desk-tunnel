@@ -13,8 +13,10 @@ import {
   terminalStatuses,
 } from '@cc-desk-tunnel/protocol';
 import { deviceTerms, systemShell } from './device-terms.ts';
+import { deviceSection } from './session-prompt.ts';
 import type { Execution } from './device-terms.ts';
-import { DomainError } from './errors.ts';
+import { phrase } from '@cc-desk-tunnel/i18n';
+import { DomainError, said } from './errors.ts';
 import type {
   Device,
   DevicePlatform,
@@ -169,13 +171,15 @@ export class SessionStore {
             )
           )
             continue;
+          const { message: output, phrase: note } = said(
+            phrase(native ? 'service:tool.restartedUnknown' : 'service:tool.restartedSimulated'),
+          );
           this.append(session.id, runId, {
             type: 'tool.result',
             toolId,
             status: native ? 'unknown' : 'cancelled',
-            output: native
-              ? '服务重启；工具最终执行结果未确认，不能自动重放。'
-              : '服务重启；模拟工具未执行。',
+            output,
+            phrase: note,
             exitCode: null,
           });
         }
@@ -183,7 +187,7 @@ export class SessionStore {
           type: 'run.status',
           status: 'cancelled',
           connectionId,
-          reason: '服务重启，运行未重放。',
+          reason: phrase('service:stopped.serviceRestarted'),
         });
       }
       for (const session of this.list()) {
@@ -199,8 +203,8 @@ export class SessionStore {
           ...(items.length
             ? {
                 reason: queue.handoff
-                  ? '跨服队列备份，请到续接会话继续。'
-                  : '服务已重启，请确认后继续队列。',
+                  ? phrase('service:queue.handoffBackup')
+                  : phrase('service:queue.restarted'),
               }
             : {}),
         });
@@ -225,17 +229,14 @@ export class SessionStore {
       (sent?.type === 'message.user' ? sent : undefined);
     if (existing) {
       if (existing.text !== item.text || existing.scenario !== item.scenario)
-        throw new DomainError('request_conflict', '请求 ID 已被其他内容使用。');
+        throw new DomainError('request_conflict', phrase('service:request.conflict'));
       return;
     }
     if (
       queue.items.length >= 20 ||
       queue.items.reduce((size, entry) => size + entry.text.length, item.text.length) > 16000
     )
-      throw new DomainError(
-        'queue_full',
-        '队列已满（最多 20 条、合计 16000 字），请等待或删除部分消息。',
-      );
+      throw new DomainError('queue_full', phrase('service:queue.full'));
     this.setMessageQueue(sessionId, { ...queue, items: [...queue.items, item] });
   }
 
@@ -449,13 +450,13 @@ export class SessionStore {
     const removed = this.database
       .prepare('DELETE FROM projects WHERE device_id = ? AND path_key = ?')
       .run(deviceId, pathKey(path));
-    if (!removed.changes) throw new DomainError('not_found', '项目不存在。');
+    if (!removed.changes) throw new DomainError('not_found', phrase('service:project.notFound'));
   }
   renameProject(deviceId: string, path: string, name: string) {
     const renamed = this.database
       .prepare('UPDATE projects SET name = ? WHERE device_id = ? AND path_key = ?')
       .run(name || null, deviceId, pathKey(path));
-    if (!renamed.changes) throw new DomainError('not_found', '项目不存在。');
+    if (!renamed.changes) throw new DomainError('not_found', phrase('service:project.notFound'));
   }
 
   list(): Session[] {
@@ -472,7 +473,7 @@ export class SessionStore {
       const row = this.database
         .prepare('SELECT metadata, create_request_id FROM sessions WHERE id = ?')
         .get(sessionId);
-      if (!row) throw new DomainError('not_found', '会话不存在。');
+      if (!row) throw new DomainError('not_found', phrase('service:session.notFound'));
       entry = {
         record: JSON.stringify(sessionSchema.parse(JSON.parse(String(row.metadata)))),
         createRequestId: String(row.create_request_id),
@@ -622,6 +623,17 @@ export class SessionStore {
     session.accountHandoff = false;
     this.save(session);
   }
+  // What Claude Code last said the account offers, in whichever session it said it: the newest such event, found
+  // from the end.
+  latestCapabilities() {
+    const row = this.database
+      .prepare(
+        "SELECT data FROM events WHERE json_extract(data, '$.payload.type') = 'native.capabilities' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get();
+    const payload = row ? (JSON.parse(String(row.data)) as SessionEvent).payload : undefined;
+    return payload?.type === 'native.capabilities' ? payload : null;
+  }
   // The session's last reading of its native state.
   lastMetrics(sessionId: string) {
     const row = this.database
@@ -675,6 +687,7 @@ export class SessionStore {
     projectPath: string,
     device: Device,
     plain = false,
+    autoTitle = false,
   ): Session {
     const row = this.database
       .prepare('SELECT metadata FROM sessions WHERE create_request_id = ?')
@@ -682,17 +695,17 @@ export class SessionStore {
     if (row) {
       const session = sessionSchema.parse(JSON.parse(String(row.metadata)));
       if (
-        ((!session.autoTitle || title !== '新会话') && session.title !== title) ||
+        ((!session.autoTitle || !autoTitle) && session.title !== title) ||
         session.projectPath !== projectPath
       )
-        throw new DomainError('request_conflict', '请求 ID 已被其他内容使用。');
+        throw new DomainError('request_conflict', phrase('service:request.conflict'));
       return session;
     }
     const now = new Date().toISOString();
     const session: Session = {
       id: randomUUID(),
       title,
-      autoTitle: title === '新会话',
+      autoTitle,
       projectPath,
       device,
       nativeRoot: this.rootFor(device, projectPath),
@@ -711,12 +724,12 @@ export class SessionStore {
   }
 
   // A plain session on this server has one directory that is both its project and its native root.
-  createOnServer(requestId: string, title: string, device: Device): Session {
+  createOnServer(requestId: string, title: string, device: Device, autoTitle = false): Session {
     const existing = this.created(requestId);
     if (existing) {
       if (existing.device?.id !== device.id)
-        throw new DomainError('request_conflict', '请求 ID 已被其他内容使用。');
-      return this.create(requestId, title, existing.projectPath, device, true);
+        throw new DomainError('request_conflict', phrase('service:request.conflict'));
+      return this.create(requestId, title, existing.projectPath, device, true, autoTitle);
     }
     const root = randomUUID();
     const projectPath = join(this.directory, 'native', root);
@@ -725,7 +738,7 @@ export class SessionStore {
       this.database
         .prepare('INSERT INTO native_roots VALUES (?, ?, ?)')
         .run(device.id, pathKey(projectPath), root);
-      const session = this.create(requestId, title, projectPath, device, true);
+      const session = this.create(requestId, title, projectPath, device, true, autoTitle);
       this.database.exec('COMMIT');
       return session;
     } catch (error) {
@@ -744,16 +757,16 @@ export class SessionStore {
   // qualifies: cutting at one added mid-run would leave half a run behind.
   forkPoint(sessionId: string, messageId: string) {
     const event = this.userMessage(sessionId, messageId);
-    if (!event) throw new DomainError('not_found', '消息不存在。');
+    if (!event) throw new DomainError('not_found', phrase('service:message.notFound'));
     if (this.runEvents(sessionId, event.runId)[0]!.sequence !== event.sequence)
-      throw new DomainError('fork_point', '运行途中追加的消息不能作为分叉点。');
+      throw new DomainError('fork_point', phrase('service:fork.midRun'));
     return event.sequence;
   }
   // An active fork ends at a completed run, never at an in-flight tool, approval or queued input.
   forkCheckpoint(sessionId: string, activeRunId: string) {
     const events = this.events(sessionId, 0);
     const started = events.find((event) => event.runId === activeRunId);
-    if (!started) throw new DomainError('fork_point', '运行记录尚未就绪，请稍后分叉。');
+    if (!started) throw new DomainError('fork_point', phrase('service:fork.notReady'));
     const completed = events.findLast(
       (event) =>
         event.sequence < started.sequence &&
@@ -803,6 +816,8 @@ export class SessionStore {
       device: place.device,
       projectPath: place.projectPath ?? source.projectPath,
       autoTitle: false,
+      // A copy is heard from until it is muted in its turn.
+      muted: undefined,
       // Claude Code forks a session beside it, in the directory it works in.
       nativeRoot: native
         ? (source.nativeRoot ?? source.id)
@@ -849,7 +864,7 @@ export class SessionStore {
   snapshot(sessionId: string, afterSequence = 0): SessionSnapshot {
     const { session } = this.get(sessionId);
     if (afterSequence > this.lastSequence(sessionId))
-      throw new DomainError('invalid_cursor', '恢复游标超出历史范围。');
+      throw new DomainError('invalid_cursor', phrase('service:history.resumeCursor'));
     return { session, events: this.events(sessionId, afterSequence) };
   }
 
@@ -864,7 +879,7 @@ export class SessionStore {
     const { session } = this.get(sessionId);
     const last = this.lastSequence(sessionId);
     if (afterSequence > last || (beforeSequence !== undefined && beforeSequence > last + 1))
-      throw new DomainError('invalid_cursor', '历史游标超出范围。');
+      throw new DomainError('invalid_cursor', phrase('service:history.cursor'));
     if (afterSequence > 0) {
       let count = 0,
         bytes = 0,
@@ -984,7 +999,8 @@ export class SessionStore {
 
   delete(sessionId: string): void {
     const { session } = this.get(sessionId);
-    if (session.activeRun) throw new DomainError('run_active', '请先停止运行再删除会话。');
+    if (session.activeRun)
+      throw new DomainError('run_active', phrase('service:session.deleteRunActive'));
     this.database.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
     this.known.delete(sessionId);
   }
@@ -996,9 +1012,10 @@ export class SessionStore {
     goal?: Session['goal'],
   ) {
     const { session } = this.get(sessionId);
-    if (session.activeRun) throw new DomainError('run_active', '请先结束当前运行再修改审批模式。');
+    if (session.activeRun)
+      throw new DomainError('run_active', phrase('service:session.modeRunActive'));
     if (goal && (this.lastSequence(sessionId) || session.goal))
-      throw new DomainError('goal_import_conflict', '目标只能导入新建的空会话。');
+      throw new DomainError('goal_import_conflict', phrase('service:goal.importNotEmpty'));
     setMode(session, permissionMode);
     if (model !== undefined) session.model = model;
     if (effort !== undefined) session.effort = effort;
@@ -1020,7 +1037,8 @@ export class SessionStore {
   // directory a project there. What Claude knows of either changes with the next message: `notice`.
   move(sessionId: string, projectPath: string, device: Device) {
     const { session } = this.get(sessionId);
-    if (session.activeRun) throw new DomainError('run_active', '请先结束当前运行再更换项目。');
+    if (session.activeRun)
+      throw new DomainError('run_active', phrase('service:session.projectRunActive'));
     this.register(device, projectPath);
     if (session.projectPath === projectPath && session.device?.id === device.id) return session;
     session.projectPath = projectPath;
@@ -1043,7 +1061,7 @@ export class SessionStore {
         (session.device ? session.device.id === device.id : platformOf(device) === 'win32'),
     );
     if (members.some((session) => session.activeRun))
-      throw new DomainError('run_active', '这个项目里有会话正在运行，结束后再更改文件夹。');
+      throw new DomainError('run_active', phrase('service:project.moveRunActive'));
     this.database
       .prepare(
         'UPDATE OR IGNORE native_roots SET path_key = ? WHERE device_id = ? AND path_key = ?',
@@ -1164,8 +1182,9 @@ export class SessionStore {
   }
   // The text that tells Claude what its system prompt no longer has right, to go in front of the user's next
   // message: a project directory or a computer other than the one it knows, from the prompt or from an earlier
-  // notice, or other shells, or another one the user prefers. It is given out once.
-  notice(sessionId: string) {
+  // notice, or other shells, or another one the user prefers. It is given out once. `server` is the device ID of
+  // the sessions the service itself owns, whose project is on this server.
+  notice(sessionId: string, server: string) {
     const { session } = this.get(sessionId);
     const said = session.prompt;
     if (!said || said.compacted) return '';
@@ -1174,9 +1193,11 @@ export class SessionStore {
     const device = session.device?.id;
     const platform = platformOf(session.device);
     const execution = this.execution(device, platform);
-    // A notice from before shells were named in one is told again.
+    const here = device === server;
+    const wasHere = known.device === server;
+    // A notice from before shells were named in one is told again. The server has no shells to tell of.
     const sameShells = !!known.shells && known.shells.join() === execution.shells.join();
-    const samePreference = sameShells && known.shell === execution.shell;
+    const samePreference = here || (sameShells && known.shell === execution.shell);
     if (known.projectPath === session.projectPath && known.device === device && samePreference)
       return '';
     said.told = {
@@ -1187,13 +1208,19 @@ export class SessionStore {
       ...(execution.shell ? { shell: execution.shell } : {}),
     };
     this.save(session);
+    const paths = `The project directory is now ${JSON.stringify(session.projectPath)} (it was ${JSON.stringify(known.projectPath)}).`;
+    if (here)
+      return wasHere
+        ? `[CC Desk Tunnel: the user moved this session to another project on this server. ${paths} From now on use the new directory as the project directory, in place of the one given earlier.]\n\n`
+        : `[CC Desk Tunnel: the user moved this session to a project on this server. ${paths} From now on work on it here with your own tools: this session has no computer of its own, so device names none. What the earlier computer had is not here unless you find it here.]\n\n`;
+    if (wasHere)
+      return `[CC Desk Tunnel: the user moved this session to a project on one of their computers, ${JSON.stringify(session.device!.name)}, which is from now on this session's own computer, the device. ${paths} From now on: ${deviceSection(session.projectPath, execution).join(' ')}]\n\n`;
     const terms = deviceTerms(execution, session.projectPath);
     // The prompt's account of scripts and command lines holds for one system, its shells and the one preferred.
     const scripts =
       (known.platform ?? 'win32') === platform && samePreference
         ? ''
         : ` This replaces what was said of scripts and command lines: ${terms.script} ${terms.command}`;
-    const paths = `The project directory is now ${JSON.stringify(session.projectPath)} (it was ${JSON.stringify(known.projectPath)}).`;
     if (known.device !== device)
       return `[CC Desk Tunnel: the user now continues this session from another of their computers, ${JSON.stringify(session.device!.name)}. From now on the device is that computer: ${terms.name}. ${paths} What the earlier computer had, its files, paths and running processes, is not on this one unless you find it there.${scripts}]\n\n`;
     if (known.projectPath !== session.projectPath)
@@ -1242,10 +1269,18 @@ export class SessionStore {
   }
   rename(sessionId: string, title: string) {
     const { session } = this.get(sessionId);
-    if (session.activeRun) throw new DomainError('run_active', '请先结束当前运行再改名。');
+    if (session.activeRun)
+      throw new DomainError('run_active', phrase('service:session.renameRunActive'));
     session.title = title;
     session.autoTitle = false;
     session.updatedAt = new Date().toISOString();
+    this.save(session);
+    return session;
+  }
+  mute(sessionId: string, muted: boolean) {
+    const { session } = this.get(sessionId);
+    if (muted) session.muted = true;
+    else delete session.muted;
     this.save(session);
     return session;
   }
