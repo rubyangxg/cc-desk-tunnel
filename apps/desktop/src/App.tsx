@@ -13,7 +13,10 @@ import {
 } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { wordsText } from '@cc-desk-tunnel/i18n';
 import {
+  Bell,
+  BellOff,
   CircleHelp,
   Download,
   FileDown,
@@ -21,6 +24,7 @@ import {
   FolderMinus,
   FolderOpen,
   FolderSymlink,
+  FolderSync,
   GitFork,
   Laptop,
   LogOut,
@@ -33,11 +37,13 @@ import {
   Settings,
   SquareTerminal,
   Trash2,
+  Unplug,
   UserRound,
   X,
 } from 'lucide-react';
 import { GithubMark, openProject, project } from './project.tsx';
 import type {
+  Device,
   Effort,
   EventPayload,
   PermissionMode,
@@ -45,7 +51,13 @@ import type {
   Session,
   SessionEvent,
 } from '@cc-desk-tunnel/protocol';
-import { FORCED_UPGRADE_SINCE, platformOf, projectOf, runWorking } from '@cc-desk-tunnel/protocol';
+import {
+  FORCED_UPGRADE_SINCE,
+  platformOf,
+  projectOf,
+  runWorking,
+  tasksOf,
+} from '@cc-desk-tunnel/protocol';
 import { browserSession, browserSocket, watchActivity } from './browser-api.ts';
 import { CertificateWarning } from './WebGate.tsx';
 import { hostCapabilities } from './host-capabilities.ts';
@@ -53,23 +65,25 @@ import AccountPanel from './AccountPanel.tsx';
 import UnifiedAccountPool from './UnifiedAccountPool.tsx';
 import { QuotaSummary } from './QuotaSummary.tsx';
 import { ProxyClient, RequestInterruptedError } from './client.ts';
+import { Trans } from 'react-i18next';
+import { say, useT } from './i18n.ts';
 import Composer from './Composer.tsx';
 import SessionBar from './SessionBar.tsx';
-import { isHere, thisDevice } from './device.ts';
-import { selfUpdating } from './platform.ts';
+import { deviceName, isHere, thisDevice } from './device.ts';
+import { clientInstallers, selfUpdating, updatePolicy } from './client-update-policy.ts';
 import { useClientUpgrade } from './client-upgrade.ts';
 import { useDrafts } from './drafts.ts';
 import { useDrawerSwipe } from './useDrawerSwipe.ts';
 import { useWebNavigation } from './useWebNavigation.ts';
 import type { Place } from './useWebNavigation.ts';
 import SchedulePanel from './SchedulePanel.tsx';
-import { taskMessage, useSchedules } from './schedules.ts';
+import { outcomeText, taskMessage, useSchedules } from './schedules.ts';
 import type { Scenario } from './Composer.tsx';
 import Conversation from './Conversation.tsx';
 import ReconnectNotice from './ReconnectNotice.tsx';
 import LoginPage from './LoginPage.tsx';
 import FilePanel from './FilePanel.tsx';
-import { filePlaces, nativeLabels, sessionFolder, sftpPath } from './files.ts';
+import { filePlaces, nativeLabels, serverFolders, sessionFolder, sftpPath } from './files.ts';
 import type { FilePlace } from './files.ts';
 import type { ConnectionForm } from './LoginPage.tsx';
 import type { ProfileControls } from './Connections.tsx';
@@ -83,7 +97,10 @@ import { exportSession } from './exportSession.ts';
 import { historyKey, joinedHistory, sharedHistory } from './sharedHistory.ts';
 import type { SharedHistory } from './sharedHistory.ts';
 import { onSharedChange, saveShared, shared, useShared } from './shared.ts';
+import ExportDialog from './ExportDialog.tsx';
 import { useNotifications } from './notifications.ts';
+import SyncDialog from './SyncDialog.tsx';
+import { sidesOf } from './instructionsSync.ts';
 import { isInside, isNewer, pathKey, projectName } from './paths.ts';
 import { getPrefs, setPrefs, toggled, usePrefs } from './prefs.ts';
 import { UPDATE_TICK_MS, lookDue } from './update-check.ts';
@@ -102,7 +119,7 @@ import {
   RenameProjectDialog,
   RenameSessionDialog,
 } from './SessionDialogs.tsx';
-import SettingsPage, { sections } from './SettingsPage.tsx';
+import SettingsPage, { sectionName } from './SettingsPage.tsx';
 import type { Section } from './SettingsPage.tsx';
 import Sidebar from './Sidebar.tsx';
 import { useSessionCatalog } from './useSessionCatalog.ts';
@@ -111,7 +128,8 @@ import type { BarMenu } from './TitleBar.tsx';
 import IdleReminder from './IdleReminder.tsx';
 import { CcdtDialog } from './CcdtDialog.tsx';
 import { SetupTokenDialog } from './SetupTokenDialog.tsx';
-import { IconButton, Menu, WorkspaceVisible } from './ui.tsx';
+import { ForwardRequestDialog } from './ForwardSettings.tsx';
+import { IconButton, Menu, Modal, WorkspaceVisible } from './ui.tsx';
 import type { MenuItem, MenuPosition } from './ui.tsx';
 
 // The notes of every version so far are read only when asked for, and stay out of what the window starts with.
@@ -138,6 +156,13 @@ type OpenMenu = MenuPosition &
 const narrow = () => matchMedia('(max-width: 700px)').matches;
 
 // Owns the connection, the selection and every request; the components below render and report user intent.
+// On the desktop the window is a connection's: it signs in with what its sign-in window handed over, tells that
+// window how it goes until it has connected, and gives way to a sign-in window when the connection ends for good
+// (see Launcher.tsx). Run in a browser from the source tree, the page that signs in passes the same as `signIn`,
+// `report` and `leave` (see main.tsx). `browser`: the service's own page, signed in already.
+// A folder of a computer, the service's directory for it, and what to call it (see instructionsSync.ts).
+type SyncPlace = { device: Device; path: string; root: string; name: string };
+
 export function App({
   profiles,
   browser,
@@ -145,6 +170,7 @@ export function App({
   profiles: ProfileControls;
   browser?: { selfSigned: boolean; expired: () => void; logout: () => Promise<void> };
 }) {
+  const t = useT();
   const profileId = profiles.initial.id;
   const foreground = !profiles.background;
   const host = hostCapabilities(!!browser);
@@ -174,6 +200,8 @@ export function App({
   const [clock] = useState(() => ({ now: client.serviceNow, activityAt: client.activityAt }));
   // The version whose notes are shown, over whichever page is up.
   const [notes, setNotes] = useState<string | null>(null);
+  // The session whose export is being chosen.
+  const [exporting, setExporting] = useState<Session | null>(null);
   const notesDialog = notes && (
     <Suspense fallback={null}>
       <ReleaseNotes version={notes} onClose={() => setNotes(null)} />
@@ -200,6 +228,8 @@ export function App({
   const [refreshing, setRefreshing] = useState(false);
   const statusPending = useRef(false);
   const [quotaError, setQuotaError] = useState<string | null>(null);
+  // The folder whose instructions and skills are being synced with the service.
+  const [syncing, setSyncing] = useState<SyncPlace | null>(null);
   const quotaPrimed = useRef<string | null>(null);
   const [findRequest, setFindRequest] = useState(0);
   // Which of this computer's settings is open on the login page.
@@ -294,6 +324,8 @@ export function App({
   // Opening a session in ccdt found it not installed (`{}`), or of another release (`installed`).
   const [ccdtNeeded, setCcdtNeeded] = useState<{ installed?: string } | null>(null);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
+  // For each session, the sessions of other connections that the note about them was closed on.
+  const [besideClosed, setBesideClosed] = useState<Record<string, string[]>>({});
   const closeMenu = useCallback(() => setMenu(null), []);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteSession, setDeleteSession] = useState<Session | null>(null);
@@ -399,8 +431,8 @@ export function App({
   };
   const serverDevice = state.devices.find((device) => device.server)?.id;
   const filesPlaces = useMemo(
-    () => filePlaces(state.device, state.devices, state.files),
-    [state.device, state.devices, state.files],
+    () => filePlaces(t, state.device, state.devices, state.files),
+    [t, state.device, state.devices, state.files],
   );
   const selectedForFiles = selected;
   const filesStart = useCallback(
@@ -428,7 +460,7 @@ export function App({
     const device = selected?.device;
     const placeId = here ? 'local' : device?.id === serverDevice ? 'server' : device?.id;
     if (!placeId || !filesPlaces.some((entry) => entry.id === placeId)) {
-      setError('这个路径所在的电脑现在不在线，文件面板打不开它。');
+      setError(t('session:files.offline'));
       return;
     }
     setFilesPage(false);
@@ -462,7 +494,8 @@ export function App({
   }
   // Two connections may have Claude working in one folder at once, each unaware of the other. A window tells
   // the others what it has running, and says so when another's session works where the shown one does. A
-  // session this window lists too is the same service's and no other.
+  // session this window lists too is the same service's and no other. Closed, the note stays closed for the
+  // shown session until a session it did not name works there too.
   const running = JSON.stringify(
     connected
       ? sessions
@@ -475,32 +508,36 @@ export function App({
   }, [running]);
   const overlaps = (one: string, other: string) =>
     pathKey(one) === pathKey(other) || isInside(one, [other]) || isInside(other, [one]);
-  const beside =
+  const besideRuns =
     selected && !away
       ? [
-          ...othersBusy
-            .filter((entry) =>
-              entry.runs.some(
+          ...othersBusy.flatMap((entry) =>
+            entry.runs
+              .filter(
                 (run) =>
                   !state.sessions.some((session) => session.id === run.id) &&
                   overlaps(run.folder, selected.projectPath),
-              ),
-            )
-            .map((entry) => `“${entry.name}”`),
-          ...profiles.profiles
-            .filter(
-              (profile) =>
-                profile.id !== profileId &&
-                profiles.live?.[profile.id]?.sessions.some(
-                  (session) =>
-                    session.activeRun &&
-                    isHere(session, state.device) &&
-                    overlaps(session.projectPath, selected.projectPath),
-                ),
-            )
-            .map((profile) => `“${profile.name}”`),
+              )
+              .map((run) => ({ id: run.id, name: entry.name })),
+          ),
+          ...profiles.profiles.flatMap((profile) =>
+            profile.id !== profileId
+              ? (profiles.live?.[profile.id]?.sessions ?? [])
+                  .filter(
+                    (session) =>
+                      session.activeRun &&
+                      isHere(session, state.device) &&
+                      overlaps(session.projectPath, selected.projectPath),
+                  )
+                  .map((session) => ({ id: session.id, name: profile.name }))
+              : [],
+          ),
         ]
       : [];
+  const besideNew = besideRuns.filter(
+    (run) => !(selected && besideClosed[selected.id]?.includes(run.id)),
+  );
+  const beside = besideNew.length ? [...new Set(besideRuns.map((run) => `“${run.name}”`))] : [];
   const recorded = selected ? state.events[selected.id] : undefined;
   const unfinished = selected ? state.live[selected.id] : undefined;
   const events = useMemo(
@@ -547,6 +584,7 @@ export function App({
     [events],
   );
   const capabilities = latest(events, 'native.capabilities') ?? state.capabilities;
+  const tasks = useMemo(() => tasksOf(events.map((event) => event.payload)), [events]);
   const metrics = latest(events, 'native.metrics');
   // Old services put quota in session metrics; current services keep it at account scope.
   const legacyMetrics = [metrics, state.metrics]
@@ -670,7 +708,11 @@ export function App({
     selfUpdating && version && state.service && isNewer(state.service, version) && !upgrade
       ? state.service
       : null;
-  const upgrading = useClientUpgrade((message) => setError(message || null), profileId);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const upgrading = useClientUpgrade((message) => {
+    setError(message || null);
+    setUpgradeError(message || null);
+  }, profileId);
   // A service of a newer version: what that version changed can be read here, whether or not this system's
   // client upgrades itself.
   const ahead =
@@ -737,7 +779,7 @@ export function App({
         if (result?.status === 'failed' || (restartingService && Date.now() >= deadline)) {
           setRestart(null);
           setError(
-            result?.status === 'failed' ? result.error : '服务端还没有重启好，请稍后重新连接。',
+            result?.status === 'failed' ? result.error : t('connection:upgrade.notRestarted'),
           );
           return;
         }
@@ -752,14 +794,23 @@ export function App({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [canProbe, needsInstaller, restartingService, form.url, form.fingerprint, form.token]);
+  }, [
+    canProbe,
+    needsInstaller,
+    restartingService,
+    form.url,
+    form.fingerprint,
+    form.token,
+    t,
+    login,
+  ]);
 
   // A check or an upgrade of the service that failed says why to whoever asked for it. The checks a window makes by
   // itself while it is in use fail quietly, to be made again within the hour.
   const live = state.update;
   const asked = useRef(false);
   useEffect(() => {
-    if (live?.state === 'failed' && live.detail && asked.current) setError(live.detail);
+    if (live?.state === 'failed' && live.detail && asked.current) setError(say(live.detail));
     if (live && !['checking', 'installing'].includes(live.state)) asked.current = false;
   }, [live]);
   // While the service looks again, the release it found last stays offered.
@@ -791,11 +842,12 @@ export function App({
   // refuses while anything runs, terminals at rest included, and cannot be forced.
   const working = state.sessions.filter((item) => runWorking(item.activeRun));
   const resting = state.sessions.filter((item) => item.activeRun && !runWorking(item.activeRun));
-  const titles = (sessions: Session[]) =>
-    sessions
-      .slice(0, 3)
-      .map((item) => `「${item.title}」`)
-      .join('') + (sessions.length > 3 ? ` 等 ${sessions.length} 个会话` : '');
+  const titles = (sessions: Session[]) => {
+    const shown = sessions.slice(0, 3).map((item) => item.title);
+    return sessions.length > 3
+      ? t('connection:update.titlesMore', { titles: shown, count: sessions.length })
+      : t('connection:update.titles', { titles: shown });
+  };
   const forcible =
     !!state.service &&
     state.service.localeCompare(FORCED_UPGRADE_SINCE, undefined, { numeric: true }) >= 0;
@@ -803,24 +855,36 @@ export function App({
     ? null
     : update?.state === 'available'
       ? {
-          label: `升级服务端到 ${update.latest}${
-            working.length
-              ? `（${working.length} 个会话正在运行）`
-              : !forcible && resting.length
-                ? '（先关闭终端、等后台任务结束）'
-                : ''
-          }`,
+          label: working.length
+            ? t('connection:update.serverWorking', {
+                version: update.latest ?? '',
+                count: working.length,
+              })
+            : !forcible && resting.length
+              ? t('connection:update.serverResting', { version: update.latest ?? '' })
+              : t('connection:update.server', { version: update.latest ?? '' }),
           icon: <Download />,
           disabled: busy || (!forcible && (working.length > 0 || resting.length > 0)),
           run: () => {
             const force = working.length > 0;
             const question = force
-              ? `${titles(working)}正在运行。\n\n升级会重启服务端：正在进行的回答、命令和等你确认的审批会被中断，可能需要重新开始。\n\n仍然强行升级到 ${update.latest}？`
-              : `服务端将升级到 ${update.latest} 并重启，需要几分钟，期间不能发送消息；客户端会自动重连并同步会话。${
-                  resting.length
-                    ? `\n\n${titles(resting)}开着终端或在等后台任务，它们会被结束；会话本身保留，升级后可以继续。`
-                    : ''
-                }\n\n继续？`;
+              ? t('connection:update.forceQuestion', {
+                  titles: titles(working),
+                  count: working.length,
+                  version: update.latest ?? '',
+                })
+              : [
+                  t('connection:update.question', { version: update.latest ?? '' }),
+                  ...(resting.length
+                    ? [
+                        t('connection:update.restingEnd', {
+                          titles: titles(resting),
+                          count: resting.length,
+                        }),
+                      ]
+                    : []),
+                  t('connection:update.continue'),
+                ].join('\n\n');
             if (window.confirm(question))
               void act(async () => {
                 asked.current = true;
@@ -834,14 +898,18 @@ export function App({
         }
       : update?.state === 'manual'
         ? {
-            label: `服务端 ${update.latest} 需在服务器上升级`,
+            label: t('connection:update.manual', { version: update.latest ?? '' }),
             icon: <Download />,
             disabled: true,
             run: () => undefined,
           }
         : update?.state === 'installing' || update?.state === 'restarting'
           ? {
-              label: `服务端升级中：${update.detail ?? '重启'}`,
+              label: t('connection:update.installing', {
+                step: update.detail
+                  ? wordsText(t, update.detail)
+                  : t('connection:update.restarting'),
+              }),
               icon: <RefreshCw />,
               disabled: true,
               run: () => undefined,
@@ -849,10 +917,10 @@ export function App({
           : {
               label:
                 update?.state === 'checking'
-                  ? '正在检查更新…'
+                  ? t('connection:update.checking')
                   : update?.state === 'idle' && update.checkedAt
-                    ? `已是最新 ${state.service} · 再次检查`
-                    : '检查更新',
+                    ? t('connection:update.latest', { version: state.service ?? '' })
+                    : t('connection:update.check'),
               icon: <RefreshCw />,
               disabled: busy || update?.state === 'checking',
               run: () => {
@@ -911,7 +979,7 @@ export function App({
     if (client.state.error)
       notifications.push({
         kind: 'connection',
-        title: '连接中断',
+        title: t('nav:notice.disconnected'),
         body: client.state.error.split('\n')[0],
       });
   }, [state.status]);
@@ -1043,7 +1111,7 @@ export function App({
           ? error
           : error instanceof Error
             ? error.message
-            : '操作失败。',
+            : t('common:failed'),
       );
     } finally {
       setBusy(false);
@@ -1083,7 +1151,7 @@ export function App({
       localStorage.setItem('proxy-url', form.url);
     } catch (error) {
       if (form.mode === 'remote') await window.desktop?.disconnectProxy(profileId);
-      setError(error instanceof Error ? error.message : '连接失败。');
+      setError(error instanceof Error ? error.message : t('connection:connectFailed'));
     } finally {
       setProxyConnecting(false);
     }
@@ -1212,7 +1280,18 @@ export function App({
     if (target.doing === 'addProject') void addProject();
     else if (target.doing === 'newSession') void newSession();
     else if (target.doing === 'files' && !prefs.filePanel.open) toggleFiles();
+    else if (target.doing === 'syncInstructions' && selectedSync) setSyncing(selectedSync);
+    else if (target.doing === 'exportSession' && selected) setExporting(selected);
   };
+  // They act on the session selected, which must allow them.
+  const helpUnable = (target: Target) =>
+    !('doing' in target)
+      ? undefined
+      : target.doing === 'syncInstructions' && !selectedSync
+        ? t('help:unable.sync')
+        : target.doing === 'exportSession' && !selected
+          ? t('help:unable.session')
+          : undefined;
   // A new session with words put in its input box, for the user to change and send.
   async function startWith(text: string) {
     const made = await newSession();
@@ -1266,7 +1345,7 @@ export function App({
           ? error
           : error instanceof Error
             ? error.message
-            : '原生状态读取失败',
+            : t('session:statusFailed'),
       );
     } finally {
       statusPending.current = false;
@@ -1289,7 +1368,8 @@ export function App({
   async function createSession(projectPath: string, plain = false) {
     const response = await client.request({
       type: 'session.create',
-      title: '新会话',
+      title: t('session:newTitle'),
+      autoTitle: true,
       projectPath,
       ...(plain ? { plain } : {}),
     });
@@ -1306,7 +1386,8 @@ export function App({
     await act(async () => {
       const response = await client.request({
         type: 'session.create',
-        title: '新会话',
+        title: t('session:newTitle'),
+        autoTitle: true,
         projectPath,
         deviceId,
       });
@@ -1332,7 +1413,11 @@ export function App({
     let made: string | undefined;
     if (browser) {
       await act(async () => {
-        const response = await client.request({ type: 'server.session.create', title: '新会话' });
+        const response = await client.request({
+          type: 'server.session.create',
+          title: t('session:newTitle'),
+          autoTitle: true,
+        });
         made = response.sessionId;
         if (made) show(made);
       });
@@ -1386,7 +1471,7 @@ export function App({
       if (task.target.type === 'session') {
         const { sessionId } = task.target;
         session = sessions.find((item) => item.id === sessionId);
-        if (!session) throw new Error('目标会话已不存在');
+        if (!session) throw new Error(t('session:schedule.targetGone'));
         if (session.activeRun) return false;
       } else {
         const created = await client.request({
@@ -1395,7 +1480,7 @@ export function App({
           projectPath: task.target.projectPath,
         });
         session = client.state.sessions.find((item) => item.id === created.sessionId);
-        if (!session) throw new Error('新会话创建失败');
+        if (!session) throw new Error(t('session:schedule.createFailed'));
         // Creating a session moved the live stream to it; the session being read takes it back.
         if (selectedId) client.select(selectedId);
       }
@@ -1413,7 +1498,7 @@ export function App({
       await client.request({
         type: 'message.send',
         sessionId: session.id,
-        text: taskMessage(task, due),
+        text: taskMessage(t, task, due),
         scenario: 'chat',
       });
       return true;
@@ -1421,8 +1506,8 @@ export function App({
     (task, outcome) =>
       notifications.push({
         kind: 'schedule',
-        title: '定时任务未发出',
-        body: `${task.name}：${outcome.text}`,
+        title: t('nav:notice.scheduleNotSent'),
+        body: t('nav:notice.scheduleOutcome', { name: task.name, text: outcomeText(t, outcome) }),
       }),
     profileId,
     host.schedules,
@@ -1431,7 +1516,7 @@ export function App({
   async function placeHere(session: Session) {
     const path = window.desktop
       ? await window.desktop.chooseProject()
-      : window.prompt('这台电脑上的项目目录', session.projectPath);
+      : window.prompt(t('session:project.pathHere'), session.projectPath);
     return path?.trim() || null;
   }
   // Moves a session to a directory chosen here, on this computer, which also takes it over from the computer
@@ -1453,6 +1538,7 @@ export function App({
       const response = await client.request({
         type: 'session.fork',
         sessionId: session.id,
+        title: t('session:fork.title', { title: session.title.slice(0, 116) }),
         ...(before ? { beforeMessageId: before.id } : {}),
         ...(projectPath ? { projectPath } : {}),
       });
@@ -1551,12 +1637,21 @@ export function App({
       });
     });
   }
+  // Waits for nothing else, a run included: a run that is too loud is what one mutes.
+  function muteSession(sessionId: string, muted: boolean) {
+    setError(null);
+    notifications
+      .mute(sessionId, muted)
+      .catch((error: unknown) =>
+        setError(error instanceof Error ? error.message : t('common:failed')),
+      );
+  }
   function sessionMenu(session: Session): MenuItem[] {
     const idle = connected && !busy && !refreshing;
     const pinned = prefs.pinnedSessions.includes(session.id);
     return [
       {
-        label: pinned ? '取消置顶' : '置顶',
+        label: pinned ? t('nav:unpin') : t('nav:pin'),
         icon: pinned ? <PinOff /> : <Pin />,
         run: () =>
           setPrefs((value) => ({
@@ -1565,7 +1660,13 @@ export function App({
           })),
       },
       {
-        label: '重命名',
+        label: session.muted ? t('nav:unmute') : t('nav:mute'),
+        icon: session.muted ? <Bell /> : <BellOff />,
+        disabled: !connected,
+        run: () => muteSession(session.id, !session.muted),
+      },
+      {
+        label: t('session:action.rename'),
         icon: <Pencil />,
         disabled: !idle || !!session.activeRun,
         run: () => {
@@ -1577,7 +1678,7 @@ export function App({
       ...(host.localProjects
         ? [
             {
-              label: '分叉',
+              label: t('session:action.fork'),
               icon: <GitFork />,
               detail:
                 session.activeRun?.surface === 'terminal'
@@ -1598,26 +1699,25 @@ export function App({
           ]
         : []),
       {
-        label: '导出 Markdown',
+        label: t('session:action.export'),
         icon: <FileDown />,
         disabled: !connected,
         run: () => {
-          void act(async () => {
-            await exportSession(client, session, profiles.initial);
-          });
+          setExporting(session);
         },
       },
       {
-        label: '重新同步',
+        label: t('session:action.resync'),
         icon: <RefreshCw />,
         disabled: !connected,
         run: () => client.resync(session.id),
       },
+      ...syncItem(placeOf(session)),
       // To a project here or of another connected computer; the browser keeps no projects.
       ...(!browser
         ? [
             {
-              label: '移到项目…',
+              label: t('session:action.move'),
               icon: <FolderSymlink />,
               disabled: !idle || !!session.activeRun,
               run: () => {
@@ -1629,7 +1729,7 @@ export function App({
       ...(nativeMode && host.terminalClient
         ? [
             {
-              label: '用 ccdt 打开',
+              label: t('session:action.ccdt'),
               icon: <SquareTerminal />,
               // ccdt takes over a terminal of its own left on the session; a chat run has to end first.
               disabled: !idle || (!!session.activeRun && session.activeRun.surface !== 'terminal'),
@@ -1642,7 +1742,7 @@ export function App({
       ...(nativeMode
         ? [
             {
-              label: '刷新状态',
+              label: t('session:action.refresh'),
               icon: <RefreshCw />,
               disabled: !idle || statusBusy || refreshing || !!history?.loading,
               run: () => {
@@ -1652,7 +1752,7 @@ export function App({
           ]
         : []),
       {
-        label: '删除',
+        label: t('session:action.delete'),
         icon: <Trash2 />,
         danger: true,
         separated: true,
@@ -1667,6 +1767,42 @@ export function App({
   }
   // A project of this computer or of another of the user's, connected or not. Only this computer's are pinned,
   // opened or pointed at another folder here; a new session goes into another computer's while it is connected.
+  // A folder of a computer whose instructions and skills can be synced with the directory the service works in for
+  // it (see instructionsSync.ts): through the desktop client, which reaches both. A session the service owns works in
+  // its folder already.
+  const syncable = (place: SyncPlace) =>
+    window.desktop && place.device.id !== serverDevice ? place : null;
+  function placeOf(session: Session) {
+    const project = projectIn(session);
+    const device = project?.device ?? session.device ?? (onThis(session) ? state.device : null);
+    return device
+      ? syncable({
+          device,
+          path: session.projectPath,
+          root: project?.root ?? session.nativeRoot ?? session.id,
+          name: project ? projectName(project) : session.title,
+        })
+      : null;
+  }
+  // Offered where it can be done; while the computer is away or the service offers no files, not now.
+  const syncItem = (place: SyncPlace | null): MenuItem[] =>
+    place
+      ? [
+          {
+            label: t('session:action.sync'),
+            icon: <FolderSync />,
+            disabled: !connected || !sidesOf(place, state.device, state.devices, state.files),
+            run: () => setSyncing(place),
+          },
+        ]
+      : [];
+  const selectedSync =
+    selected &&
+    placeOf(selected) &&
+    sidesOf(placeOf(selected)!, state.device, state.devices, state.files)
+      ? placeOf(selected)
+      : null;
+  const syncSides = syncing && sidesOf(syncing, state.device, state.devices, state.files);
   function projectMenu(entry: Project): MenuItem[] {
     const { path } = entry;
     const here = entry.device.id === state.device?.id;
@@ -1675,7 +1811,7 @@ export function App({
     const reached = state.devices.some((device) => device.id === entry.device.id && device.ready);
     return [
       {
-        label: '新建会话',
+        label: t('nav:newSession'),
         icon: <Plus />,
         disabled: !connected || busy || refreshing || (!here && !reached),
         run: () => {
@@ -1685,7 +1821,7 @@ export function App({
       ...(here
         ? [
             {
-              label: pinned ? '取消置顶' : '置顶',
+              label: pinned ? t('nav:unpin') : t('nav:pin'),
               icon: pinned ? <PinOff /> : <Pin />,
               run: () =>
                 setPrefs((value) => ({
@@ -1698,7 +1834,7 @@ export function App({
       ...(nativeMode && here
         ? [
             {
-              label: '额度重置后自动继续',
+              label: t('session:project.quotaResume'),
               icon: <RefreshCw />,
               checked: !!state.pool?.quotaResumeProjects?.some(
                 (item) => item.deviceId === state.device?.id && pathKey(item.projectPath) === key,
@@ -1708,7 +1844,9 @@ export function App({
                 busy ||
                 !state.features.includes('project-quota-resume') ||
                 !state.pool,
-              detail: state.features.includes('project-quota-resume') ? undefined : '请升级服务端',
+              detail: state.features.includes('project-quota-resume')
+                ? undefined
+                : t('session:project.upgradeForQuotaResume'),
               run: () =>
                 void act(async () => {
                   await client.request({
@@ -1723,8 +1861,11 @@ export function App({
             },
           ]
         : []),
+      ...syncItem(
+        syncable({ device: entry.device, path, root: entry.root, name: projectName(entry) }),
+      ),
       {
-        label: '修改显示名称',
+        label: t('session:project.rename'),
         icon: <Pencil />,
         disabled: !connected,
         run: () => {
@@ -1735,7 +1876,7 @@ export function App({
       ...(here
         ? [
             {
-              label: '更改文件夹…',
+              label: t('session:project.changeFolder'),
               icon: <FolderInput />,
               disabled: !connected || busy,
               run: () => {
@@ -1751,7 +1892,7 @@ export function App({
       ...(here && window.desktop
         ? [
             {
-              label: '打开文件夹',
+              label: t('session:project.openFolder'),
               icon: <FolderOpen />,
               separated: true,
               run: () => {
@@ -1762,7 +1903,7 @@ export function App({
         : []),
       // The folder and its sessions stay; the sessions are plain ones until it is a project again.
       {
-        label: '移除项目',
+        label: t('session:project.remove'),
         icon: <FolderMinus />,
         danger: true,
         separated: true,
@@ -1826,7 +1967,7 @@ export function App({
         ),
       // A folder that is no project yet becomes one with the move.
       {
-        label: '其他文件夹…',
+        label: t('session:project.otherFolder'),
         icon: <FolderOpen />,
         separated: true,
         run: () => {
@@ -1849,45 +1990,79 @@ export function App({
       ],
     }));
   }
-  const adapterName = `${form.name} · ${nativeMode ? 'Claude Code' : 'Simulation'}`;
+  const adapterName = `${form.name} · ${nativeMode ? 'Claude Code' : t('nav:bar.simulation')}`;
   const sessionAccount = serverPool
     ? state.pool?.accounts.find((account) => account.id === selected?.accountId)
     : undefined;
   const accountName = serverPool
     ? (sessionAccount?.email ??
       sessionAccount?.name ??
-      (selected?.accountId ? '正在读取账号' : selected ? '待选择账号' : '账号池'))
+      (selected?.accountId
+        ? t('nav:bar.readingAccount')
+        : selected
+          ? t('nav:bar.pendingAccount')
+          : t('nav:bar.accountPool')))
     : signedOut
-      ? '未登录'
-      : (state.account?.email ?? capabilities?.account.email ?? (nativeMode ? '账号' : '离线模拟'));
+      ? t('nav:bar.signedOut')
+      : (state.account?.email ??
+        capabilities?.account.email ??
+        t(nativeMode ? 'nav:bar.accountUnnamed' : 'nav:bar.simulation'));
   const connectionName = serverPool ? `${accountName} · Claude Code` : adapterName;
-  // The client's upgrade, from the service or the release page; while one runs, how it goes and a way to stop it.
-  const upgradeItems: MenuItem[] = upgrading.step
-    ? [
-        { label: upgrading.text!, icon: <Download />, disabled: true, run: () => undefined },
-        ...(upgrading.cancellable
-          ? [{ label: '取消客户端升级', icon: <X />, run: upgrading.cancel }]
-          : []),
-      ]
-    : [upgrade, behind]
-        .filter((target): target is string => !!target)
-        .map((target) => ({
-          label: `${target === upgrade ? '升级客户端到' : '从 GitHub 下载并升级到'} ${target}${working.length ? `（${working.length} 个会话正在运行）` : ''}`,
-          icon: <Download />,
-          disabled: busy || working.length > 0,
-          run: () => upgrading.start(target === upgrade ? undefined : target),
-        }));
+  const publishedVersion =
+    update && ['available', 'manual'].includes(update.state) ? (update.latest ?? null) : null;
+  // The client's upgrade, to the service's version (see client-update-policy.ts); while one runs, how it goes
+  // and a way to stop it.
+  const [installer] = clientInstallers(updatePolicy, version, {
+    cachedInstaller: state.release,
+    serverVersion: state.service,
+  });
+  // Where the usual source is the service, label the GitHub fallback explicitly.
+  const fallback =
+    installer?.source === 'github' && updatePolicy.sources.includes('cachedInstaller');
+  const upgradeItems: MenuItem[] = [];
+  if (upgrading.step) {
+    upgradeItems.push({
+      label: upgrading.text!,
+      icon: <Download />,
+      disabled: true,
+      run: () => undefined,
+    });
+    if (upgrading.cancellable)
+      upgradeItems.push({
+        label: t('connection:update.cancelClient'),
+        icon: <X />,
+        run: upgrading.cancel,
+      });
+  } else if (installer) {
+    const target = installer.version;
+    upgradeItems.push({
+      label: working.length
+        ? t(fallback ? 'connection:update.githubWorking' : 'connection:update.clientWorking', {
+            version: target,
+            count: working.length,
+          })
+        : t(fallback ? 'connection:update.github' : 'connection:update.client', {
+            version: target,
+          }),
+      icon: <Download />,
+      disabled: busy || working.length > 0,
+      run: () => {
+        if (
+          updatePolicy.confirm &&
+          !window.confirm(t('connection:update.confirmInstall', { version: target }))
+        )
+          return;
+        upgrading.start(installer.source === 'github' ? target : undefined);
+      },
+    });
+  }
   // What an upgrade would bring is read where the upgrade is offered, before it is taken.
-  const newer =
-    upgrade ??
-    behind ??
-    ahead ??
-    (update && ['available', 'manual'].includes(update.state) ? (update.latest ?? null) : null);
-  const updates = [
+  const newer = installer?.version ?? ahead ?? publishedVersion;
+  const updates: MenuItem[] = [
     ...(newer
       ? [
           {
-            label: `查看 ${newer} 的更新内容`,
+            label: t('connection:update.notes', { version: newer }),
             icon: <ScrollText />,
             run: () => setNotes(newer),
           },
@@ -1899,27 +2074,27 @@ export function App({
   // The rail shows its button only for an update that exists, not for the standing offer to look for one.
   const pendingUpdate =
     upgrading.text ??
-    (upgrade || behind
-      ? `客户端可升级到 ${upgrade ?? behind}`
+    (installer
+      ? t('connection:update.clientAvailable', { version: installer.version })
       : update && ['available', 'manual', 'installing', 'restarting'].includes(update.state)
         ? (serviceUpdate?.label ?? null)
         : null);
   // What a menu shows beside an item that has a shortcut.
   const hint = (action: Action) =>
-    (prefs.shortcuts.enabled && comboText(keyFor(prefs, action))) || undefined;
+    (prefs.shortcuts.enabled && comboText(t, keyFor(prefs, action))) || undefined;
   const settingsMenu: MenuItem[] = [
     ...(host.accountManagement
       ? [
           {
-            label: `账号 · ${accountName}`,
+            label: t('nav:bar.account', { name: accountName }),
             icon: <UserRound />,
             detail: serverPool
-              ? (sessionAccount?.subscriptionType ?? '账号与额度')
+              ? (sessionAccount?.subscriptionType ?? t('nav:bar.accountQuota'))
               : signedOut
-                ? '点击登录 Claude 账号'
+                ? t('nav:bar.signIn')
                 : (state.account?.subscriptionType ??
                   capabilities?.account.subscriptionType ??
-                  '账号与额度'),
+                  t('nav:bar.accountQuota')),
             run: () => open('settings', 'account'),
           },
           ...profiles.profiles
@@ -1942,15 +2117,15 @@ export function App({
         ]
       : []),
     {
-      label: '设置',
+      label: t('nav:bar.settings'),
       icon: <Settings />,
       hint: hint('settings'),
       separated: true,
       run: () => open('settings', 'general'),
     },
-    { label: '帮助', icon: <CircleHelp />, run: () => showHelp() },
+    { label: t('nav:page.help'), icon: <CircleHelp />, run: () => showHelp() },
     {
-      label: browser ? '退出登录' : '断开连接',
+      label: t(browser ? 'nav:bar.signOut' : 'nav:bar.disconnect'),
       icon: <LogOut />,
       separated: true,
       run: disconnect,
@@ -1960,10 +2135,10 @@ export function App({
   const canCreate = connected && !busy && !refreshing && !rotation.working;
   const barMenus: BarMenu[] = [
     {
-      label: '文件',
+      label: t('nav:bar.file'),
       items: [
         {
-          label: '新建会话',
+          label: t('nav:newSession'),
           hint: hint('newSession'),
           disabled: !canCreate,
           run: () => {
@@ -1973,7 +2148,7 @@ export function App({
         ...(host.localProjects
           ? [
               {
-                label: '添加项目…',
+                label: t('nav:bar.addProject'),
                 disabled: !connected || busy,
                 run: () => {
                   void addProject();
@@ -1982,41 +2157,60 @@ export function App({
             ]
           : []),
         {
-          label: '导出会话…',
+          label: t('nav:bar.export'),
           disabled: !selected || !connected,
           separated: true,
           run: () => {
-            void act(async () => {
-              await exportSession(client, selected!, profiles.initial);
-            });
+            setExporting(selected!);
           },
         },
-        { label: browser ? '退出登录' : '断开连接', separated: true, run: disconnect },
-        ...(window.desktop ? [{ label: '退出', run: () => void window.desktop!.quit() }] : []),
+        {
+          label: t('nav:bar.mute'),
+          checked: !!selected?.muted,
+          disabled: !selected || !connected,
+          run: () => muteSession(selected!.id, !selected!.muted),
+        },
+        {
+          label: t(browser ? 'nav:bar.signOut' : 'nav:bar.disconnect'),
+          separated: true,
+          run: disconnect,
+        },
+        ...(window.desktop
+          ? [{ label: t('nav:bar.quit'), run: () => void window.desktop!.quit() }]
+          : []),
       ],
     },
     {
-      label: '视图',
+      label: t('nav:bar.view'),
       items: [
         {
-          label: '查找',
+          label: t('nav:bar.find'),
           hint: hint('find'),
           disabled: !selected || place.page !== 'chat',
           run: () => setFindRequest((value) => value + 1),
         },
-        { label: sideOpen ? '收起侧栏' : '展开侧栏', hint: hint('toggleSide'), run: toggleSide },
-        { label: '会话', separated: true, checked: place.page === 'chat', run: () => open('chat') },
+        {
+          label: t(sideOpen ? 'nav:collapseSidebar' : 'nav:bar.expandSidebar'),
+          hint: hint('toggleSide'),
+          run: toggleSide,
+        },
+        {
+          label: t('nav:page.sessions'),
+          separated: true,
+          checked: place.page === 'chat',
+          run: () => open('chat'),
+        },
         ...(host.schedules
           ? [
               {
-                label: '定时任务',
+                label: t('nav:page.schedules'),
                 checked: place.page === 'schedules',
                 run: () => open('schedules'),
               },
             ]
           : []),
         {
-          label: '设置',
+          label: t('nav:bar.settings'),
           hint: hint('settings'),
           checked: place.page === 'settings',
           run: () => open('settings'),
@@ -2024,27 +2218,37 @@ export function App({
         ...(window.desktop
           ? [
               {
-                label: '放大',
+                label: t('nav:bar.zoomIn'),
                 hint: hint('zoomIn'),
                 separated: true,
                 run: () => window.desktop!.zoom(1),
               },
-              { label: '缩小', hint: hint('zoomOut'), run: () => window.desktop!.zoom(-1) },
-              { label: '实际大小', hint: hint('zoomReset'), run: () => window.desktop!.zoom(0) },
+              {
+                label: t('nav:bar.zoomOut'),
+                hint: hint('zoomOut'),
+                run: () => window.desktop!.zoom(-1),
+              },
+              {
+                label: t('nav:bar.zoomReset'),
+                hint: hint('zoomReset'),
+                run: () => window.desktop!.zoom(0),
+              },
             ]
           : []),
       ],
     },
     {
-      label: '帮助',
+      label: t('nav:page.help'),
       items: [
-        { label: '使用说明', run: () => showHelp() },
+        { label: t('nav:bar.guide'), run: () => showHelp() },
         {
-          label: '快捷键',
+          label: t('nav:bar.shortcuts'),
           run: () => open('settings', 'shortcuts'),
         },
-        ...(project.url ? [{ label: '项目主页', separated: true, run: openProject }] : []),
-        { label: '检查更新', run: () => open('settings', 'about') },
+        ...(project.url
+          ? [{ label: t('nav:bar.homepage'), separated: true, run: openProject }]
+          : []),
+        { label: t('connection:update.check'), run: () => open('settings', 'about') },
       ],
     },
   ];
@@ -2097,9 +2301,9 @@ export function App({
     return (
       <main className="web-login">
         <section className="web-login-body">
-          <h1>连接服务端工作台</h1>
+          <h1>{t('connection:web.workbench')}</h1>
           {browser.selfSigned && <CertificateWarning />}
-          <p role="status">{currentError ?? '正在连接…'}</p>
+          <p role="status">{currentError ?? t('connection:connecting')}</p>
           {state.status === 'disconnected' && (
             <button
               className="button"
@@ -2111,11 +2315,11 @@ export function App({
                 )
               }
             >
-              重新连接
+              {t('connection:reconnect.button')}
             </button>
           )}
           <button className="button" onClick={disconnect}>
-            退出登录
+            {t('nav:bar.signOut')}
           </button>
         </section>
       </main>
@@ -2189,12 +2393,14 @@ export function App({
               : currentError && state.mismatch && !upgrade && state.service && version
                 ? `${currentError}${
                     isNewer(version, state.service)
-                      ? '此客户端较新，请先升级服务端。'
+                      ? t('connection:upgrade.clientNewer')
                       : !selfUpdating
-                        ? '这个系统上的客户端需要手动升级：请到 GitHub 发布页下载与服务端同一版本的安装包。'
+                        ? t('connection:upgrade.manualClient')
                         : preparing !== null
-                          ? `服务端正在下载这一版的安装包（${Math.floor(preparing * 100)}%），好了会出现升级按钮。也可以现在从 GitHub 下载。`
-                          : '服务端还没有这一版的安装包，它会继续尝试下载；可以直接从 GitHub 发布页下载，或稍后重试。'
+                          ? t('connection:upgrade.preparing', {
+                              percent: Math.floor(preparing * 100),
+                            })
+                          : t('connection:upgrade.refetching')
                   }`
                 : currentError
           }
@@ -2227,19 +2433,25 @@ export function App({
     !menu || (menu.kind === 'session' && !menuSession) || (menu.kind === 'project' && !menuProject)
       ? null
       : menu.kind === 'session'
-        ? { label: `会话操作 · ${menuSession!.title}`, items: sessionMenu(menuSession!) }
+        ? {
+            label: t('nav:sessionActionsOf', { title: menuSession!.title }),
+            items: sessionMenu(menuSession!),
+          }
         : menu.kind === 'project'
-          ? { label: `项目操作 · ${menu.path}`, items: projectMenu(menuProject!) }
+          ? {
+              label: t('nav:projectActions', { path: menu.path }),
+              items: projectMenu(menuProject!),
+            }
           : menu.kind === 'move'
             ? {
-                label: '会话所在的项目',
-                heading: '下一条消息会告诉 Claude 换了项目或电脑；聊过的会话仍沿用原项目的记忆',
+                label: t('session:composer.project'),
+                heading: t('session:project.moveHint'),
                 items: moved ? moveMenu(moved) : [],
               }
             : menu.kind === 'settings'
-              ? { label: '设置与账号', items: settingsMenu }
+              ? { label: t('nav:page.settings'), items: settingsMenu }
               : menu.kind === 'update'
-                ? { label: '更新', items: updates }
+                ? { label: t('nav:page.update'), items: updates }
                 : {
                     label: menu.label,
                     items: barMenus.find((item) => item.label === menu.label)?.items ?? [],
@@ -2249,7 +2461,7 @@ export function App({
       <QuotaSummary
         quota={quota}
         connected={connected}
-        emptyMessage={signedOut ? '尚未登录 Claude' : undefined}
+        emptyMessage={signedOut ? t('nav:quota.signedOut') : undefined}
         onOpen={() => open('settings', 'account')}
       />
     ) : undefined;
@@ -2266,14 +2478,14 @@ export function App({
           place.page === 'chat'
             ? (selected?.title ?? 'CC Desk Tunnel')
             : place.page === 'schedules'
-              ? '定时任务'
+              ? t('nav:page.schedules')
               : place.page === 'help'
-                ? '帮助'
+                ? t('nav:page.help')
                 : place.settingsIndex && narrow()
-                  ? '设置'
+                  ? t('nav:bar.settings')
                   : inBrowser && place.section === 'account'
-                    ? '订阅用量'
-                    : (sections.find((item) => item.id === place.section)?.name ?? '设置')
+                    ? t('nav:title.usage')
+                    : sectionName(t, place.section)
         }
         back={
           !inBrowser && narrow() && place.page === 'settings'
@@ -2315,12 +2527,16 @@ export function App({
       {rotation.notice && (
         <div className="pool-notice" role="status">
           <span>{rotation.notice}</span>
-          <IconButton title="关闭提示" onClick={rotation.dismissNotice}>
+          <IconButton title={t('common:close')} onClick={rotation.dismissNotice}>
             <X aria-hidden="true" />
           </IconButton>
         </div>
       )}
-      <button className="sidebar-shade" aria-label="收起侧栏" onClick={() => changeSide(false)} />
+      <button
+        className="sidebar-shade"
+        aria-label={t('nav:collapseSidebar')}
+        onClick={() => changeSide(false)}
+      />
       {place.page === 'settings' ? (
         <SettingsPage
           client={client}
@@ -2331,6 +2547,12 @@ export function App({
           go={(section) => open('settings', section)}
           native={nativeMode}
           here={state.devices.find((device) => device.id === state.device?.id)}
+          syncInstructions={
+            selectedSync
+              ? { name: selectedSync.name, open: () => setSyncing(selectedSync) }
+              : undefined
+          }
+          plugins={state.plugins}
           form={form}
           changeForm={changeForm}
           workspaceRoot={workspaceRoots[0] ?? ''}
@@ -2373,7 +2595,7 @@ export function App({
                 }
                 usageOnly={!!browser}
                 quotaUnavailable={
-                  inBrowser && !state.sessions.length ? '开始会话后可读取额度' : undefined
+                  inBrowser && !state.sessions.length ? t('nav:quota.afterSession') : undefined
                 }
                 client={client}
                 account={nativeMode ? state.account : null}
@@ -2384,6 +2606,7 @@ export function App({
                   !state.sessions.length ||
                   !connected ||
                   refreshing ||
+                  (inBrowser && signedOut) ||
                   (anyTerminal && !state.features.includes('terminal-quota')) ||
                   rotation.working
                 }
@@ -2400,12 +2623,13 @@ export function App({
         <Suspense fallback={null}>
           <HelpCenter
             article={place.article}
-            here={state.device?.name ?? '这台电脑'}
+            here={state.device?.name ?? t('common:device.here')}
             others={onlineOthers}
             browser={!!browser}
             version={version || state.service || ''}
             go={showHelp}
             run={runHelp}
+            unable={helpUnable}
             tryPrompt={host.localProjects ? (text) => void startWith(text) : undefined}
           />
         </Suspense>
@@ -2436,6 +2660,7 @@ export function App({
               ...catalog.others.filter((item) => !onThis(item.session)).map((item) => item.display),
             ]}
             devices={state.devices}
+            serverDeviceId={state.serverDeviceId}
             selectedId={selected?.id}
             projects={state.projects}
             localProjects={host.localProjects}
@@ -2630,7 +2855,7 @@ export function App({
               <div className="error-banner" role="alert">
                 <span>{currentError}</span>
                 <IconButton
-                  title="关闭错误提示"
+                  title={t('session:closeError')}
                   onClick={() => {
                     setError(null);
                     client.update({ error: null });
@@ -2677,7 +2902,7 @@ export function App({
               suggestions={
                 !selected || controlsDisabled || away || inputDisabled
                   ? undefined
-                  : suggestions({
+                  : suggestions(t, {
                       project: !!projectIn(selected!),
                       other: onlineOthers[0],
                       schedules: host.schedules,
@@ -2692,7 +2917,7 @@ export function App({
                       // Only a confirmed non-delivery can be resent in place. A missing receipt is not proof.
                       if (deliveryStatus === 'not_sent') {
                         if (draft && draft !== text) {
-                          setError('输入框里还有草稿，请先发送或清空，再编辑这条未送达的消息。');
+                          setError(t('session:message.draftFirst'));
                           return;
                         }
                         setError(null);
@@ -2723,6 +2948,16 @@ export function App({
                 });
               }}
               stop={stopRun}
+              holdApproval={(runId, approvalId) => {
+                void act(async () => {
+                  await client.request({
+                    type: 'approval.hold',
+                    sessionId: selected!.id,
+                    runId,
+                    approvalId,
+                  });
+                });
+              }}
               replyApproval={async (runId, approvalId, allowed, answers, plan) => {
                 let sent = false;
                 await act(async () => {
@@ -2740,13 +2975,40 @@ export function App({
                 return sent;
               }}
             />
+            {state.status === 'reconnecting' && (
+              <div className="elsewhere-bar" role="status">
+                <Unplug />
+                <p>
+                  {state.error
+                    ? t('connection:reconnect.bodyWithReason', {
+                        reason: state.error.split('\n')[0],
+                      })
+                    : t('connection:reconnect.body')}
+                </p>
+                <button type="button" className="button" onClick={disconnect}>
+                  {t('connection:reconnect.leave')}
+                </button>
+              </div>
+            )}
             {beside.length > 0 && (
               <div className="elsewhere-bar" role="status">
                 <Laptop />
-                <p>
-                  连接{beside.join('、')}
-                  里也有会话在这个文件夹运行，两边同时改动文件可能互相覆盖。
-                </p>
+                <p>{t('session:elsewhere.beside', { names: beside })}</p>
+                <IconButton
+                  title={t('session:elsewhere.close')}
+                  onClick={() =>
+                    selected &&
+                    setBesideClosed((closed) => ({
+                      ...closed,
+                      [selected.id]: [
+                        ...(closed[selected.id] ?? []),
+                        ...besideNew.map((run) => run.id),
+                      ],
+                    }))
+                  }
+                >
+                  <X />
+                </IconButton>
               </div>
             )}
             {selected && away && host.localProjects && (
@@ -2754,15 +3016,31 @@ export function App({
                 <Laptop />
                 {remote ? (
                   <p>
-                    这个会话在设备“{selected.device?.name}”上，项目目录是{' '}
-                    <code>{selected.projectPath}</code>
-                    。在这里的对话、审批和停止都作用于那台电脑，命令也在那里执行。
+                    <Trans
+                      t={t}
+                      i18nKey="session:elsewhere.remote"
+                      values={{
+                        device: selected.device
+                          ? deviceName(t, selected.device, state.serverDeviceId)
+                          : '',
+                        path: selected.projectPath,
+                      }}
+                      components={{ code: <code /> }}
+                    />
                   </p>
                 ) : (
                   <p>
-                    这个会话在设备“{selected.device?.name ?? '未知设备'}”上，项目目录是{' '}
-                    <code>{selected.projectPath}</code>
-                    。那台电脑不在线，这里只能查看，它上线后可以直接操作。
+                    <Trans
+                      t={t}
+                      i18nKey="session:elsewhere.offline"
+                      values={{
+                        device: selected.device
+                          ? deviceName(t, selected.device, state.serverDeviceId)
+                          : t('nav:unknownDevice'),
+                        path: selected.projectPath,
+                      }}
+                      components={{ code: <code /> }}
+                    />
                   </p>
                 )}
                 <button
@@ -2782,7 +3060,7 @@ export function App({
                     });
                   }}
                 >
-                  在本机继续…
+                  {t('session:elsewhere.takeOver')}
                 </button>
                 <button
                   type="button"
@@ -2792,14 +3070,20 @@ export function App({
                     void fork(selected);
                   }}
                 >
-                  分叉到本机…
+                  {t('session:elsewhere.forkHere')}
                 </button>
               </div>
             )}
             {browser && selected && away && !remote && (
               <div className="elsewhere-bar" role="status">
                 <Laptop />
-                <p>设备“{selected.device?.name ?? '未知设备'}”未连接，当前只能查看会话。</p>
+                <p>
+                  {t('session:elsewhere.notConnected', {
+                    device: selected.device
+                      ? deviceName(t, selected.device, state.serverDeviceId)
+                      : t('nav:unknownDevice'),
+                  })}
+                </p>
               </div>
             )}
             {selected &&
@@ -2846,6 +3130,7 @@ export function App({
             {selected && (!away || remote) && (
               <Composer
                 openAccount={() => open('settings', 'account')}
+                syncInstructions={selectedSync ? () => setSyncing(selectedSync) : undefined}
                 session={selected}
                 projectName={projectIn(selected) ? projectName(projectIn(selected)!) : null}
                 chooseProject={
@@ -2899,20 +3184,13 @@ export function App({
                   state.features.includes('cross-server-queue-recovery') &&
                   !linkedHistory?.forward
                     ? () => {
-                        if (
-                          !window.confirm(
-                            '请先确认其他服务器没有正在执行的续接会话。恢复后原消息仍保持暂停，不会自动发送；你可以检查、删除或继续队列。恢复原队列？',
-                          )
-                        )
-                          return;
+                        if (!window.confirm(t('session:queue.recoverConfirm'))) return;
                         void act(async () => {
                           const archive = await sharedHistory(
                             historyKey(profiles.initial, selected.id),
                           );
                           if (archive?.forward)
-                            throw new Error(
-                              '已找到续接会话，请点击“前往当前会话”，不要恢复原队列。',
-                            );
+                            throw new Error(t('session:queue.alreadyForwarded'));
                           await client.request({
                             type: 'session.handoff.cancel',
                             sessionId: selected.id,
@@ -2922,6 +3200,7 @@ export function App({
                       }
                     : undefined
                 }
+                tasks={tasks}
                 send={(text, mode) => {
                   void send(text, mode);
                 }}
@@ -2954,20 +3233,26 @@ export function App({
                     : signedOut
                       ? null
                       : (quota?.rateLimits ?? null),
-                  error: serverPool ? sessionAccount?.error : quota?.error,
+                  error: serverPool
+                    ? sessionAccount?.error
+                      ? say(sessionAccount.error)
+                      : undefined
+                    : quota?.error
+                      ? say(quota.error)
+                      : undefined,
                 }}
                 openAccount={() => open('settings', 'account')}
               />
             )}
           </main>
           {filesOpen && (
-            <aside className="file-column" aria-label="文件">
+            <aside className="file-column" aria-label={t('session:files.title')}>
               {!filesPage && (
                 <div
                   className="file-resizer"
                   role="separator"
                   aria-orientation="vertical"
-                  aria-label="调整文件面板宽度"
+                  aria-label={t('session:files.resize')}
                   onPointerDown={resizeFiles}
                 />
               )}
@@ -2984,6 +3269,7 @@ export function App({
                 project={selected && onThis(selected) ? selected.projectPath : null}
                 request={filesRequest}
                 aliasOf={nativeLabels(state.projects, state.sessions)}
+                sessionFolders={serverFolders(selectedForFiles ?? undefined, state.files)}
               />
             </aside>
           )}
@@ -3004,8 +3290,8 @@ export function App({
       )}
       {repointProject && (
         <AddProjectDialog
-          title="更改项目文件夹"
-          action="更改"
+          title={t('session:project.changeFolderTitle')}
+          action={t('session:project.change')}
           busy={busy}
           connected={connected}
           error={actionError}
@@ -3098,6 +3384,15 @@ export function App({
           }}
         />
       )}
+      {exporting && (
+        <ExportDialog
+          session={exporting}
+          save={(options) =>
+            act(() => exportSession(client, exporting, profiles.initial, options).then(() => {}))
+          }
+          close={() => setExporting(null)}
+        />
+      )}
       {ccdtNeeded && (
         <CcdtDialog
           installed={ccdtNeeded.installed}
@@ -3106,12 +3401,28 @@ export function App({
         />
       )}
       {notesDialog}
+      {upgradeError && (
+        <Modal title={t('connection:clientUpgrade.failed')} onClose={() => setUpgradeError(null)}>
+          <p className="error-text" role="alert">
+            {upgradeError}
+          </p>
+        </Modal>
+      )}
+      {syncing && syncSides && (
+        <SyncDialog
+          name={syncing.name}
+          computerName={syncing.device.name}
+          sides={syncSides}
+          close={() => setSyncing(null)}
+        />
+      )}
       {state.setupToken && (
         <SetupTokenDialog
           result={state.setupToken}
           close={() => client.update({ setupToken: null })}
         />
       )}
+      {state.forwardRequest && <ForwardRequestDialog client={client} url={form.url} />}
     </div>
   );
 }

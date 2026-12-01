@@ -16,6 +16,7 @@ import { createProxyServer } from '../src/server.ts';
 import { browserActivity, browserCommands } from '../src/web-commands.ts';
 import { terminalArguments } from '../src/native-terminal.ts';
 import { totp } from '../src/web-totp.ts';
+import { saying } from './fixtures/zh.ts';
 
 const token = 'web-integration-token-' + randomUUID();
 class Client {
@@ -288,6 +289,24 @@ test('browser sessions belong to the stable server device, survive restart, and 
   assert.equal(state.authenticated, false);
 });
 
+test('browser starts a session only in a project of a connected computer', async (t) => {
+  const f = await fixture(t);
+  const desktop = await f.desktop();
+  const created = await desktop.request({
+    type: 'session.create',
+    title: '项目',
+    projectPath: 'C:\\project',
+  });
+  const deviceId = f.server.store.get(created.sessionId!).session.device!.id;
+  await desktop.request({ type: 'web.settings.update', values: { enabled: true } });
+  const { client } = await f.browser((await f.login()).cookie);
+  const create = (projectPath: string) =>
+    client.request({ type: 'session.create', title: '网页', projectPath, deviceId });
+  const made = await create('C:\\project');
+  assert.equal(f.server.store.get(made.sessionId!).session.device!.id, deviceId);
+  assert.equal((await create('C:\\other')).code, 'unknown_project');
+});
+
 test('browser controls an existing device session but cannot claim a device or invoke desktop-only commands', async (t) => {
   const f = await fixture(t);
   const desktop = await f.desktop();
@@ -329,8 +348,7 @@ test('browser controls an existing device session but cannot claim a device or i
     true,
   );
   for (const command of [
-    { type: 'session.create', title: 'forbidden', projectPath: '/tmp' },
-    { type: 'session.fork', sessionId: created.sessionId },
+    { type: 'session.fork', sessionId: created.sessionId, title: 'forbidden' },
     { type: 'session.move', sessionId: created.sessionId, projectPath: '/tmp' },
     { type: 'project.move', from: 'C:\\project', to: 'C:\\other' },
     { type: 'account.logout' },
@@ -347,9 +365,8 @@ test('browser controls an existing device session but cannot claim a device or i
   await once(channel.socket, 'open');
   const refused = once(channel.socket, 'close');
   channel.send({
-    type: 'tunnel.attach',
+    type: 'tunnel.carrier',
     connectionId: randomUUID(),
-    channelId: randomUUID(),
     secret: 'a'.repeat(64),
   });
   assert.equal(
@@ -375,11 +392,11 @@ test('server directories reuse the project root mapping and creation stays idemp
   assert.deepEqual(f.server.store.createOnServer(requestId, '普通会话', device), first);
   assert.throws(
     () => f.server.store.createOnServer(requestId, '不同标题', device),
-    /请求 ID 已被其他内容使用/,
+    saying(/请求 ID 已被其他内容使用/),
   );
   assert.throws(
     () => f.server.store.createOnServer(requestId, '普通会话', { ...device, id: randomUUID() }),
-    /请求 ID 已被其他内容使用/,
+    saying(/请求 ID 已被其他内容使用/),
   );
   assert.equal(
     f.server.store.database.prepare('SELECT count(*) AS count FROM native_roots').get()!.count,
@@ -487,21 +504,18 @@ test('background read types do not renew activity; a browser opens no terminal; 
   }
   assert.equal(browserActivity.has('message.send'), true);
   assert.equal(browserCommands.has('terminal.open'), false);
+  // A terminal of a session the service owns is told its project is here, and of no computer of its own.
   const args = terminalArguments(
     { executable: 'claude' },
-    { permissionMode: 'auto' } as never,
-    undefined,
     {
-      resume: false,
-      settingsPath: '/t.json',
-      execution: { platform: 'win32', shells: ['pwsh'] },
-    },
+      permissionMode: 'auto',
+      projectPath: '/data/workspace/web',
+    } as never,
+    { resume: false, settingsPath: '/t.json' },
   );
-  assert.equal(args.includes('--append-system-prompt'), false);
-  assert.equal(
-    args.some((arg) => /SSH|device-/.test(arg)),
-    false,
-  );
+  const prompt = args[args.indexOf('--append-system-prompt') + 1];
+  assert.match(prompt, /It is on this server, in "\/data\/workspace\/web"/);
+  assert.doesNotMatch(prompt, /device-pwsh|Project directory:/);
 });
 
 test('browser activity renews idle time while reads, reconnects and desktop frames do not', async (t) => {

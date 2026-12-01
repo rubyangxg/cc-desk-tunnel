@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
-import { mkdirSync, readFileSync } from 'node:fs';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Screenshots are for the eye and stay on this machine.
@@ -14,18 +15,36 @@ export function connection() {
 }
 export async function login(page: Page) {
   const config = connection();
+  // The mode buttons come with the form: until it is drawn they are not visible either.
+  await page.getByLabel('服务地址').waitFor();
   const localMode = page.getByRole('button', { name: '本地模拟', exact: true });
   if (await localMode.isVisible()) await localMode.click();
   await page.getByLabel('服务地址').fill(config.serverUrl);
   await page.getByLabel('服务凭据').fill(config.token);
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await expect(page.locator('.connection-status')).toContainText('已连接');
 }
 // Finished turns, runs of tool calls and each call are folded; open them all to inspect the details.
-export async function expandActivity(page: Page) {
-  for (const selector of ['.turn-process', '.work', '.tool'])
-    while (await page.locator(`${selector}:not([open]) > summary`).count())
-      await page.locator(`${selector}:not([open]) > summary`).first().click();
+export async function expandActivity(page: Page, shown?: Locator) {
+  const expand = async () => {
+    for (const selector of ['.turn-process', '.work', '.tool']) {
+      const closed = page.locator(`${selector}:not([open]) > summary`);
+      // A row that arrives late draws its group again while it is being clicked, and the group may come back open:
+      // a click that finds nothing to click gives up soon, and the groups are counted again.
+      while (await closed.count())
+        await closed
+          .first()
+          .click({ timeout: 2000 })
+          .catch(() => {});
+    }
+  };
+  if (!shown) return await expand();
+  // The session stops running a moment before the turn's end arrives, and only an ended turn is folded: expanded
+  // in that moment, the turn folds after it. Expanded again until what it is opened for is in view.
+  await expect(async () => {
+    await expand();
+    await expect(shown).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15000 });
 }
 export async function sessionAction(page: Page, action: string) {
   const sidebar = page.getByRole('button', { name: '展开会话列表' });
@@ -68,3 +87,10 @@ export async function settled(page: Page) {
 
 // Personal desktop keeps the original root-profile launcher.
 export const connectionArgs = (profile: string, _fresh = false) => [`--user-data-dir=${profile}`];
+
+// Personal architecture has no separate launcher window; the login page is the first window.
+export async function signInWindow(application: ElectronApplication) {
+  const page = await application.firstWindow();
+  await expect(page.getByRole('heading', { name: '连接代理服务', exact: true })).toBeVisible();
+  return page;
+}

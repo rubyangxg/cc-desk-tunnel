@@ -69,6 +69,7 @@ async function open(page: import('@playwright/test').Page) {
         reply({
           type: 'ready',
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId,
           adapter: 'claude-code',
@@ -96,7 +97,7 @@ async function open(page: import('@playwright/test').Page) {
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-view-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   const expand = page.getByRole('button', { name: '展开会话列表', exact: true });
   if (await expand.isVisible()) await expand.click();
   await page
@@ -194,6 +195,13 @@ test('a picture a tool looked at is shown, and opens whole', async ({ page }) =>
   const dialog = page.locator('dialog:has(.picture-view)');
   await expect(dialog.locator('h2')).toHaveText('图片 1');
   await expect(dialog.locator('img')).toBeVisible();
+  // A tall picture leaves the dialog clear of the title bar, where the desktop draws its window buttons over the
+  // page.
+  await dialog
+    .locator('img')
+    .evaluate((image: HTMLImageElement) => (image.style.height = '3000px'));
+  const bar = (await page.locator('.titlebar').boundingBox())!;
+  expect((await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 });

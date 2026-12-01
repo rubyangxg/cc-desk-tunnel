@@ -61,6 +61,7 @@ async function fixture(t, protocolVersion, { deny = false, refuseAgain = false }
           socket.send(
             JSON.stringify({
               type: 'ready',
+              serverDeviceId: randomUUID(),
               protocolVersion,
               version: '0.3.1',
               connectionId: randomUUID(),

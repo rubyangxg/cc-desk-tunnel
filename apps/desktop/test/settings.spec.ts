@@ -11,6 +11,7 @@ for (const protocol of [PROTOCOL_VERSION, 24, 26]) {
   }) => {
     const values: NativeSettings = {
       autoCompactEnabled: null,
+      todoTools: null,
       autoCompactWindow: 250_000,
       alwaysThinkingEnabled: null,
       showThinkingSummaries: null,
@@ -90,7 +91,7 @@ for (const protocol of [PROTOCOL_VERSION, 24, 26]) {
     await page
       .getByLabel('服务凭据', { exact: true })
       .fill('test-only-settings-token-with-enough-length');
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     await page.getByRole('button', { name: '设置与账号', exact: true }).click();
     await page.getByRole('menuitem', { name: '设置', exact: true }).click();
     await page
@@ -170,6 +171,7 @@ test('the global CLAUDE.md is edited here and saved only over what was read', as
         send({
           type: 'ready',
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId: randomUUID(),
           adapter: 'claude-code',
@@ -201,7 +203,7 @@ test('the global CLAUDE.md is edited here and saved only over what was read', as
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-instructions-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   await page
@@ -292,7 +294,7 @@ test('global instructions follow the selected pool account without changing the 
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-account-settings-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   await page

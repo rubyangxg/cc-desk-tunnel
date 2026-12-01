@@ -42,6 +42,7 @@ async function open(page: import('@playwright/test').Page, finished: boolean) {
         reply({
           type: 'ready',
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId,
           adapter: 'claude-code',
@@ -89,7 +90,7 @@ async function open(page: import('@playwright/test').Page, finished: boolean) {
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-compaction-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   const expand = page.getByRole('button', { name: '展开会话列表', exact: true });
   if (await expand.isVisible()) await expand.click();
   await page

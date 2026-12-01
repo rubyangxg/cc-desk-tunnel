@@ -6,6 +6,7 @@ import type {
   SDKResultMessage,
   SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
+import { phrase, type Phrase } from '@cc-desk-tunnel/i18n';
 import { eventPayloadSchema } from '@cc-desk-tunnel/protocol';
 import type {
   AccountQuota,
@@ -42,7 +43,8 @@ export function loginOf(account: AccountInfo, accountScope = '') {
 // The CLI passes on the quota its own model requests were answered with as `rate_limit_event`. A login with
 // CLAUDE_CODE_OAUTH_TOKEN may not read the plan quota through `/usage`, but its requests carry it all the same.
 // `unifiedWindows` names every window of the response; it is not in the SDK's published type. Without it the event
-// speaks for one window. Utilization comes as a fraction and the reset as Unix seconds.
+// speaks for one window. Utilization comes as a fraction and the reset as Unix seconds. The percent keeps one
+// decimal, as the CLI gives its status line: a bare `* 100` turns 0.07 into 7.000000000000001.
 export function observedQuota(
   event: SDKRateLimitEvent,
   previous: ObservedQuota | null,
@@ -61,7 +63,7 @@ export function observedQuota(
       ? [
           {
             name,
-            utilization: Math.max(0, window.utilization! * 100),
+            utilization: Math.max(0, Math.round(window.utilization! * 1000) / 10),
             resetsAt: window.resetsAt ? new Date(window.resetsAt * 1000).toISOString() : null,
           },
         ]
@@ -164,7 +166,7 @@ function planQuota(
 // answer if that CLI was the one asked, whose session totals are then this session's.
 export type QuotaAnswer = {
   rateLimits: AccountQuota['rateLimits'];
-  error?: string;
+  error?: Phrase;
   usage?: UsageReading;
 };
 
@@ -172,7 +174,7 @@ export type QuotaAnswer = {
 type Read = {
   at: number;
   rateLimits: AccountQuota['rateLimits'];
-  error?: string;
+  error?: Phrase;
   pending?: Promise<unknown>;
 };
 
@@ -512,7 +514,7 @@ function lifetimes(values: NonNullable<SDKResultMessage['modelUsage']>[string][]
 async function optionalStatus<T>(
   read: () => Promise<T>,
   timeoutMs: number,
-): Promise<{ value: T | null; error?: string }> {
+): Promise<{ value: T | null; error?: Phrase }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -520,10 +522,13 @@ async function optionalStatus<T>(
         .then(read)
         .then(
           (value) => ({ value }),
-          () => ({ value: null, error: '原生接口读取失败' }),
+          () => ({ value: null, error: phrase('service:status.readFailed') }),
         ),
-      new Promise<{ value: null; error: string }>((resolve) => {
-        timer = setTimeout(() => resolve({ value: null, error: '原生接口读取超时' }), timeoutMs);
+      new Promise<{ value: null; error: Phrase }>((resolve) => {
+        timer = setTimeout(
+          () => resolve({ value: null, error: phrase('service:status.readTimeout') }),
+          timeoutMs,
+        );
       }),
     ]);
   } finally {

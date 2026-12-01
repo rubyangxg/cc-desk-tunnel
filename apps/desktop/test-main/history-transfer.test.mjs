@@ -50,6 +50,7 @@ function fixture(t, respond) {
   });
   socket.message({
     type: 'ready',
+    serverDeviceId: randomUUID(),
     protocolVersion: PROTOCOL_VERSION,
     version: '0.4.17',
     connectionId: randomUUID(),

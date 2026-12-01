@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { createSession, login, send, settled, screenshots } from './helpers.ts';
+import { connectionArgs, createSession, login, send, settled, screenshots } from './helpers.ts';
 
 test.describe('on a touch screen', () => {
   test.use({ hasTouch: true, isMobile: true });
@@ -230,7 +230,7 @@ test('Electron copies text and supplies the native editing context menu', async 
     ),
   );
   const application = await _electron.launch({
-    args: [resolve('apps/desktop'), '--smoke-test', `--user-data-dir=${profile}`],
+    args: [resolve('apps/desktop'), '--smoke-test', '--lang=zh-CN', ...connectionArgs(profile)],
     env,
   });
   const previous = await application.evaluate(({ clipboard }) => clipboard.readText());

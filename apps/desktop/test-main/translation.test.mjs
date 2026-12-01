@@ -9,6 +9,7 @@ import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import translation from '../electron/translation.cjs';
 import { mostlyChinese, translatable } from '../src/translation-text.ts';
 import { conversation } from '../src/transcript.ts';
+import { t } from '../src/i18n.ts';
 
 const {
   normalizeBase,
@@ -350,7 +351,7 @@ test('every block of AI text and thinking is translatable once whole, tool outpu
     }),
     event('run', 4, { type: 'text.delta', messageId: 'm2', text: '**What this gives the port:**' }),
   ];
-  const writing = translatable(conversation(events));
+  const writing = translatable(conversation(events, t));
   assert.deepEqual(
     writing.map((block) => [block.id, block.kind, block.complete]),
     [
@@ -360,11 +361,14 @@ test('every block of AI text and thinking is translatable once whole, tool outpu
     ],
   );
   const done = translatable(
-    conversation([
-      ...events,
-      event('run', 5, { type: 'text.delta', messageId: 'm2', text: '\n\n- one\n- two' }),
-      event('run', 6, { type: 'run.status', status: 'completed' }),
-    ]),
+    conversation(
+      [
+        ...events,
+        event('run', 5, { type: 'text.delta', messageId: 'm2', text: '\n\n- one\n- two' }),
+        event('run', 6, { type: 'run.status', status: 'completed' }),
+      ],
+      t,
+    ),
   );
   assert.deepEqual(
     done.map((block) => [block.id, block.complete]),

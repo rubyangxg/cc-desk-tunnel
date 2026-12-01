@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { zhOf } from './fixtures/zh.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -158,9 +159,9 @@ test('login expiry warnings are daily and isolated by pool account', () => {
   const warn = loginExpiryWarnings();
   const now = Date.parse('2026-11-11T00:00:00Z');
   const expiry = '2026-11-15T00:00:00Z';
-  assert.match(warn(expiry, now, 'a')!, /4 天/);
+  assert.match(zhOf(warn(expiry, now, 'a')!), /4 天/);
   assert.equal(warn(expiry, now, 'a'), null);
-  assert.match(warn(expiry, now, 'b')!, /4 天/);
-  assert.match(warn(expiry, now + 86400000, 'a')!, /3 天/);
+  assert.match(zhOf(warn(expiry, now, 'b')!), /4 天/);
+  assert.match(zhOf(warn(expiry, now + 86400000, 'a')!), /3 天/);
   assert.equal(warn(undefined, now, 'c'), null);
 });

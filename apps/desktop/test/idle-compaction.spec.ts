@@ -55,6 +55,7 @@ async function open(
           type: 'ready',
           features: ['idle-compaction'],
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId,
           adapter: 'claude-code',
@@ -113,7 +114,7 @@ async function open(
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-idle-compaction-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   const expand = page.getByRole('button', { name: '展开会话列表', exact: true });
   if (await expand.isVisible()) await expand.click();
   await page
@@ -193,6 +194,7 @@ test('idle compaction is set on the settings page and saved at once', async ({ p
           type: 'ready',
           features: ['idle-compaction'],
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId: randomUUID(),
           adapter: 'claude-code',
@@ -216,7 +218,7 @@ test('idle compaction is set on the settings page and saved at once', async ({ p
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-idle-settings-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   // The service's own, apart from Claude Code's.

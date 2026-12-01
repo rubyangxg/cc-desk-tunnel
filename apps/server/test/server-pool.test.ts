@@ -22,6 +22,7 @@ import type { ServerMessage } from '@cc-desk-tunnel/protocol';
 import { createProxyServer } from '../src/server.ts';
 import { quotas } from '../src/claude.ts';
 import { settingsPath } from '../src/native-settings.ts';
+import { zhOf } from './fixtures/zh.ts';
 
 // The deployed CLI adapter runs on Unix; Windows is a desktop client in this architecture.
 const nativeTest = process.platform === 'win32' ? test.skip : test;
@@ -102,6 +103,7 @@ async function fixture(t: TestContext, fail = 'quota', graceMs?: number) {
   assert.equal(ready.type, 'ready');
   assert.ok(ready.type === 'ready' && ready.features?.includes('account-pool'));
   assert.ok(ready.type === 'ready' && ready.features?.includes('account-pool-remove'));
+  const serverDeviceId = ready.type === 'ready' ? ready.serverDeviceId : '';
   const offer = await wait((message) => message.type === 'tunnel.offer');
   socket.send(
     JSON.stringify({
@@ -132,7 +134,7 @@ async function fixture(t: TestContext, fail = 'quota', graceMs?: number) {
       !message.refreshing &&
       message.accounts.every((account) => account.limits?.available),
   );
-  return { dir, config, server, socket, messages, request, wait, id, log };
+  return { dir, config, server, socket, messages, request, wait, id, log, serverDeviceId };
 }
 
 nativeTest(
@@ -199,7 +201,8 @@ nativeTest(
     );
     assert.ok(
       resumed.some(
-        ({ payload }) => payload.type === 'text.delta' && payload.text.includes('b@example.test'),
+        ({ payload }) =>
+          payload.type === 'text.delta' && zhOf(payload.text).includes('b@example.test'),
       ),
       'the second account actually answers without another click or message',
     );
@@ -241,7 +244,7 @@ nativeTest(
     assert.ok(
       events.some(
         (event) =>
-          event.payload.type === 'native.notice' && event.payload.text.includes('账号池续接'),
+          event.payload.type === 'native.notice' && zhOf(event.payload.text).includes('账号池续接'),
       ),
     );
   },
@@ -326,7 +329,7 @@ nativeTest(
         .events.some(
           ({ payload }) =>
             payload.type === 'native.notice' &&
-            payload.text.includes('自动接力已暂停：工具执行结果未确认'),
+            zhOf(payload.text).includes('自动接力已暂停：工具执行结果未确认'),
         ),
     );
     const pool = await f.request({ type: 'pool.status' });
@@ -357,7 +360,7 @@ nativeTest(
       (message) =>
         message.type === 'session.event' &&
         message.event.payload.type === 'native.notice' &&
-        message.event.payload.text.includes('任务已暂停'),
+        zhOf(message.event.payload.text).includes('任务已暂停'),
     );
     await f.request({
       type: 'run.cancel',
@@ -396,7 +399,7 @@ nativeTest(
       (message) =>
         message.type === 'session.event' &&
         message.event.payload.type === 'native.notice' &&
-        message.event.payload.text.includes('任务已暂停'),
+        zhOf(message.event.payload.text).includes('任务已暂停'),
     );
     writeFixture(file, JSON.stringify({ loggedIn: true, email: 'a@example.test' }));
     await f.wait(
@@ -448,7 +451,7 @@ nativeTest(
           (message) =>
             message.type === 'session.event' &&
             message.event.payload.type === 'native.notice' &&
-            message.event.payload.text.includes('随后自动发送 continue'),
+            zhOf(message.event.payload.text).includes('随后自动发送 continue'),
         );
         assert.ok(waiting);
         const rejection = f.server.store
@@ -513,7 +516,7 @@ nativeTest(
           (message) =>
             message.type === 'session.event' &&
             message.event.payload.type === 'native.notice' &&
-            message.event.payload.text.includes('随后自动发送 continue'),
+            zhOf(message.event.payload.text).includes('随后自动发送 continue'),
         );
         if (action === 'disable')
           await f.request({ type: 'project.quotaResume', projectPath, enabled: false });
@@ -584,14 +587,14 @@ nativeTest(
       (message) =>
         message.type === 'session.event' &&
         message.event.payload.type === 'native.notice' &&
-        message.event.payload.text.includes('任务已暂停'),
+        zhOf(message.event.payload.text).includes('任务已暂停'),
     );
     await f.request({ type: 'project.quotaResume', projectPath, enabled: true });
     await f.wait(
       (message) =>
         message.type === 'session.event' &&
         message.event.payload.type === 'native.notice' &&
-        message.event.payload.text.includes('随后自动发送 continue'),
+        zhOf(message.event.payload.text).includes('随后自动发送 continue'),
       2000,
     );
     await f.request({ type: 'project.quotaResume', projectPath, enabled: false });
@@ -658,13 +661,15 @@ nativeTest(
     assert.ok(
       events.some(
         (event) =>
-          event.payload.type === 'text.delta' && event.payload.text.includes('Goal configured'),
+          event.payload.type === 'text.delta' &&
+          zhOf(event.payload.text).includes('Goal configured'),
       ),
     );
     assert.ok(
       events.some(
         (event) =>
-          event.payload.type === 'native.notice' && event.payload.text.startsWith('当前目标：'),
+          event.payload.type === 'native.notice' &&
+          zhOf(event.payload.text).startsWith('当前目标：'),
       ),
     );
     const catalog = events.findLast(
@@ -696,7 +701,7 @@ nativeTest(
         !shellRejected.ok &&
         shellRejected.code === 'command_context_changed',
     );
-    assert.match(f.server.store.notice(sessionId!), /prefers Git Bash/);
+    assert.match(f.server.store.notice(sessionId!, f.serverDeviceId), /prefers Git Bash/);
     await f.request({ type: 'session.account', sessionId, accountId: f.id });
     const requestId = randomUUID();
     f.socket.send(
@@ -2187,6 +2192,27 @@ nativeTest(
       assert.equal(target.login, null);
     }
 
+    const idleAgain = async () => {
+      f.messages.length = 0;
+      await f.request({ type: 'pool.status' });
+      let state = await f.wait((message) => message.type === 'pool.state');
+      while (state.type === 'pool.state' && state.refreshing)
+        state = await f.wait((message) => message.type === 'pool.state' && !message.refreshing);
+      const target =
+        state.type === 'pool.state'
+          ? state.accounts.find((account) => account.id === f.id)
+          : undefined;
+      return target?.busy === false;
+    };
+    if (!(await idleAgain())) {
+      // A late quota probe can mark the account busy again; wait once more after it finishes.
+      await f.wait(
+        (message) =>
+          message.type === 'pool.state' &&
+          !message.refreshing &&
+          message.accounts.some((account) => account.id === f.id && account.busy === false),
+      );
+    }
     await f.request({ type: 'pool.account.remove', accountId: f.id });
     const removed = await f.wait(
       (message) =>
@@ -2213,8 +2239,8 @@ nativeTest(
         .events.some(
           (event) =>
             event.payload.type === 'native.notice' &&
-            event.payload.text.includes('已从账号池删除') &&
-            event.payload.text.includes('会话记录已保留'),
+            zhOf(event.payload.text).includes('已从账号池删除') &&
+            zhOf(event.payload.text).includes('会话记录已保留'),
         ),
       true,
     );

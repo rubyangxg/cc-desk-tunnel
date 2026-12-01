@@ -1571,6 +1571,15 @@ dialog:has(.release-notes) {
   color: var(--faint);
   font-size: 11.5px;
 }
+.session-muted {
+  display: inline-flex;
+  flex: none;
+  color: var(--faint);
+}
+.session-muted svg {
+  width: 13px;
+  height: 13px;
+}
 .row-action {
   width: 24px;
   height: 26px;
@@ -1670,6 +1679,23 @@ dialog:has(.release-notes) {
   background: none;
   color: var(--accent);
   font-size: 12px;
+}
+.notice-row {
+  display: flex;
+  align-items: center;
+}
+.notice-mute {
+  flex: none;
+  visibility: hidden;
+}
+.notice-row:hover .notice-mute,
+.notice-row:focus-within .notice-mute {
+  visibility: visible;
+}
+@media (hover: none) {
+  .notice-mute {
+    visibility: visible;
+  }
 }
 .notice {
   display: grid;
@@ -2343,7 +2369,8 @@ dialog:has(.picture-view) {
 }
 .picture-view img {
   max-width: 100%;
-  max-height: calc(100vh - 150px);
+  /* What a dialog clear of the title bar holds under its heading. */
+  max-height: calc(100dvh - 210px);
   object-fit: contain;
 }
 .message-content .katex-display {
@@ -3007,6 +3034,7 @@ details[open] > summary > .fold-chevron {
 }
 .approval-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 9px;
   padding: 11px 14px;
@@ -3015,6 +3043,39 @@ details[open] > summary > .fold-chevron {
 .approval-actions .button {
   min-height: 31px;
   font-size: 12px;
+  white-space: nowrap;
+}
+/* The time left before the service denies a removal nobody answers: beside the buttons, on a phone above them. */
+.approval-countdown {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--warn-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.approval-countdown > svg {
+  width: 14px;
+  height: 14px;
+}
+.approval-countdown .link-button {
+  padding: 0 0 0 4px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.approval-countdown .link-button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+@media (max-width: 700px) {
+  .approval-countdown {
+    flex-basis: 100%;
+  }
 }
 .run-notice {
   color: var(--faint);
@@ -3115,6 +3176,77 @@ details[open] > summary > .fold-chevron {
   position: relative;
   padding: 6px 28px 22px;
   flex-shrink: 0;
+}
+/* Claude Code's task list above the message box (TaskChecklist.tsx). */
+.task-checklist {
+  max-width: 820px;
+  margin: 0 auto 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-size: 13px;
+}
+.task-checklist-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.task-checklist-head strong {
+  font-weight: 600;
+}
+.task-checklist-head .task-current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-checklist-head svg {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--muted);
+}
+.task-checklist ol {
+  display: grid;
+  gap: 4px;
+  max-height: 168px;
+  margin: 0;
+  padding: 0 10px 8px;
+  overflow-y: auto;
+  list-style: none;
+}
+.task-checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 18px;
+}
+.task-checklist li svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.task-checklist li.completed span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.task-checklist li.in_progress span {
+  font-weight: 600;
+}
+.task-checklist li.in_progress svg {
+  color: var(--accent);
 }
 .composer-context {
   display: flex;
@@ -3774,7 +3906,9 @@ div.message-input:not([aria-disabled]) .path-chip:hover .path-chip-remove {
   min-height: 0;
   flex: 1;
 }
+/* The heading keeps its height above a body that scrolls; squeezed, its title would run over the body. */
 .account-heading {
+  flex-shrink: 0;
   min-height: 82px;
   padding: 17px 28px;
   display: flex;
@@ -3826,6 +3960,8 @@ div.message-input:not([aria-disabled]) .path-chip:hover .path-chip-remove {
   color: var(--muted);
   font-size: 12px;
   margin: 0;
+}
+.account-plan {
   text-transform: capitalize;
 }
 .account-identity > .button {
@@ -3975,6 +4111,30 @@ button.quota-period:hover {
   font-size: 12px;
   color: var(--muted);
 }
+/* The choices of a Markdown export (ExportDialog.tsx). */
+.export-dialog .export-field {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.export-dialog .export-field > span {
+  font-weight: 600;
+}
+.export-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.export-range label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.export-range input {
+  width: 72px;
+}
 .segmented {
   display: inline-flex;
   flex-wrap: wrap;
@@ -3996,6 +4156,43 @@ button.quota-period:hover {
 .segmented button[aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent-strong);
+}
+/* Syncing a project's instructions and skills (SyncDialog.tsx). */
+.sync-dialog {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.sync-dialog > p {
+  margin: 0;
+}
+.sync-route {
+  font-size: 12px;
+  word-break: break-all;
+}
+.sync-found {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sync-found li {
+  display: grid;
+  gap: 2px;
+}
+.sync-found span {
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-all;
+}
+.sync-dialog .check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sync-dialog .dialog-actions {
+  justify-self: stretch;
 }
 .usage-tiles {
   display: grid;
@@ -4437,6 +4634,11 @@ dialog {
 dialog::backdrop {
   background: var(--backdrop);
 }
+/* A dialog stays clear of the title bar: on the desktop the system's window buttons are drawn over it there,
+   and the bar moves the window. A dialog as tall as the window lets its content scroll in the room left. */
+dialog:modal {
+  max-height: calc(100dvh - 2 * var(--bar) - 16px);
+}
 .dialog-heading {
   display: flex;
   align-items: center;
@@ -4445,7 +4647,13 @@ dialog::backdrop {
   margin-bottom: 23px;
 }
 .dialog-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
+  /* A long title, such as a file's name, wraps rather than pushing the close button out. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .dialog-form {
   display: flex;
@@ -5059,7 +5267,7 @@ dialog:has(.plan-reader) .dialog-heading h2 {
   overflow-wrap: anywhere;
 }
 .plan-reader {
-  max-height: calc(100vh - 170px);
+  max-height: calc(100dvh - 210px);
   overflow: auto;
   padding: 0 4px;
 }
@@ -5338,6 +5546,13 @@ button.chip.planning:hover:not(:disabled) {
 }
 .web-settings-form {
   width: 100%;
+}
+.forward-request {
+  display: grid;
+  gap: 12px;
+}
+.forward-request p {
+  margin: 0;
 }
 dialog:has(.web-settings-form) {
   width: min(568px, calc(100vw - 32px));
@@ -5640,4 +5855,125 @@ dialog:has(.ccdt-dialog) {
 }
 .translation-form .setting-actions {
   padding: 8px 0 4px;
+}
+/* Settings → Plugins: a card for each plugin, which opens to its settings, trial and log. */
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.plugin-head:last-child {
+  border-bottom: 0;
+}
+.plugin-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.plugin-open > svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.plugin-open > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.setting-row small.plugin-trouble {
+  color: var(--warn-text);
+}
+.plugin-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 16px;
+}
+.plugin-heading {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.plugin-note {
+  margin: 0;
+  font-size: 12.5px;
+}
+.plugin-body .settings-list label > span.plugin-input {
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+.plugin-input-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plugin-input input,
+.plugin-input select {
+  width: 240px;
+  max-width: 50vw;
+}
+.plugin-event-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+}
+.plugin-log-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.plugin-log-head .plugin-heading {
+  margin-right: auto;
+}
+.plugin-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12.5px;
+}
+.plugin-log li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.plugin-log li:last-child {
+  border-bottom: 0;
+}
+.plugin-log-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.plugin-log pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.plugin-ok {
+  color: var(--ok-text);
+}
+.plugin-bad {
+  color: var(--danger-text);
 }

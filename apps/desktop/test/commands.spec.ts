@@ -87,7 +87,7 @@ test('slash menu filters native commands, completes without sending, and dispatc
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18892/ws');
   await page.getByLabel('服务凭据', { exact: true }).fill('offline-command-test-token-123456');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.locator('.session-select').filter({ hasText: session.title }).click();
   const input = page.getByRole('textbox', { name: '消息', exact: true });
   const menu = page.getByRole('listbox', { name: '会话命令', exact: true });

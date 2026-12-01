@@ -27,7 +27,12 @@ test('Electron: a second connection is a window of its own and shares what is th
     if (value !== undefined && name !== 'ELECTRON_RUN_AS_NODE') env[name] = value;
   const profile = resolve('.local/ui-test/profile-connections');
   rmSync(profile, { recursive: true, force: true });
-  const args = [resolve('apps/desktop'), '--smoke-test', `--user-data-dir=${profile}`];
+  const args = [
+    resolve('apps/desktop'),
+    '--smoke-test',
+    '--lang=zh-CN',
+    `--user-data-dir=${profile}`,
+  ];
   const first = await _electron.launch({ args, env });
   let second: ElectronApplication | undefined;
   let id = '';
@@ -109,6 +114,28 @@ test('Electron: a second connection is a window of its own and shares what is th
     );
     await expect(other.locator('.elsewhere-bar')).toContainText(
       '连接“主连接”里也有会话在这个文件夹运行，两边同时改动文件可能互相覆盖。',
+    );
+    // Closed, the note stays closed while that session keeps coming back, and returns for another.
+    await other.getByRole('button', { name: '关闭提醒', exact: true }).click();
+    await expect(other.locator('.elsewhere-bar')).toHaveCount(0);
+    await page.evaluate(() => window.desktop!.setBusy([]));
+    await page.evaluate(
+      (folder) => window.desktop!.setBusy([{ id: 'another', folder }]),
+      resolve('..'),
+    );
+    // Windows read one another's runs every two seconds; two readings later it is still closed.
+    await page.waitForTimeout(4500);
+    await expect(other.locator('.elsewhere-bar')).toHaveCount(0);
+    await page.evaluate(
+      (folder) =>
+        window.desktop!.setBusy([
+          { id: 'another', folder },
+          { id: 'third', folder },
+        ]),
+      resolve('..'),
+    );
+    await expect(other.locator('.elsewhere-bar')).toContainText(
+      '连接“主连接”里也有会话在这个文件夹运行',
     );
     await page.evaluate(() => window.desktop!.setBusy([]));
     await expect(other.locator('.elsewhere-bar')).toHaveCount(0);

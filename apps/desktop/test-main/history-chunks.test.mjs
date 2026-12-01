@@ -39,6 +39,7 @@ function fixture(t, features = ['chunked-history']) {
   };
   socket.message({
     type: 'ready',
+    serverDeviceId: randomUUID(),
     protocolVersion: PROTOCOL_VERSION,
     version: '0.4.44',
     connectionId: randomUUID(),

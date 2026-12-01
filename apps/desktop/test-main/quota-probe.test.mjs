@@ -86,6 +86,7 @@ test(
           socket.send(
             JSON.stringify({
               type: 'ready',
+              serverDeviceId: randomUUID(),
               protocolVersion: serviceProtocol,
               version: '0.3.1',
               connectionId: randomUUID(),

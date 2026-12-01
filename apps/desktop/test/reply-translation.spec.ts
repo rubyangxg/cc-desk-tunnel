@@ -125,7 +125,7 @@ async function open(page: Page, history: (event: (payload: unknown) => unknown) 
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18871/ws');
   await page.getByLabel('服务凭据', { exact: true }).fill('test-only-translation-token-1234567890');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.locator('.session-select').filter({ hasText: session.title }).click();
   return (payload: unknown) => push(payload);
 }

@@ -4,6 +4,7 @@ import { FORCED_UPGRADE_SINCE } from '@cc-desk-tunnel/protocol';
 import type { ClientUpgrade } from './client-upgrade.ts';
 import UpgradeProgress from './UpgradeProgress.tsx';
 import { thisDevice } from './device.ts';
+import { say, useT } from './i18n.ts';
 import { GithubMark, openProject, project } from './project.tsx';
 import type { ConnectionForm, ConnectionProfile } from './connections.ts';
 import type { ReactNode } from 'react';
@@ -23,6 +24,7 @@ export default function LoginPage({
   newer,
   showNotes,
   submit,
+  cancel,
   openSettings,
   profiles,
   profileId,
@@ -56,6 +58,7 @@ export default function LoginPage({
   // Shows what a version changed.
   showNotes: (version: string) => void;
   submit: () => void;
+  cancel?: () => void;
   // This computer's own settings, which need no connection.
   openSettings: () => void;
   profiles: ConnectionProfile[];
@@ -69,6 +72,7 @@ export default function LoginPage({
   notice: string | null;
   pool: ReactNode;
 }) {
+  const t = useT();
   const connectionName = useConnectionName();
   const [serviceUpgrade, setServiceUpgrade] = useState<{
     phase: 'running' | 'done' | 'failed';
@@ -84,16 +88,19 @@ export default function LoginPage({
     if (
       !window.confirm(
         force
-          ? `服务端 ${service} 上有会话正在运行。强行升级会重启服务端：正在进行的回答、命令和等你确认的审批会被中断，可能需要重新开始。继续？`
-          : `服务端 ${service} 将升级到最新的正式版并重启，需要几分钟。继续？`,
+          ? t('connection:upgrade.serviceForceConfirm', { service })
+          : t('connection:upgrade.serviceConfirm', { service }),
       )
     )
       return;
-    setServiceUpgrade({ phase: 'running', text: '正在升级服务端' });
+    setServiceUpgrade({ phase: 'running', text: t('connection:upgrade.serviceRunning') });
     const stop = window.desktop!.onServiceUpgrade(
       (update) =>
         update.detail &&
-        setServiceUpgrade({ phase: 'running', text: `正在升级服务端：${update.detail}` }),
+        setServiceUpgrade({
+          phase: 'running',
+          text: t('connection:upgrade.serviceStep', { step: say(update.detail) }),
+        }),
     );
     void thisDevice()
       .then((device) =>
@@ -106,14 +113,16 @@ export default function LoginPage({
           ...(force ? { force } : {}),
         }),
       )
-      .then(({ version, error, code }) => {
+      .then(({ version, error, phrase, code }) => {
         if (version) serviceUpgraded(service);
         setServiceUpgrade(
           version
-            ? { phase: 'done', text: `服务端已升级到 ${version}，正在重启，好了就自动连接…` }
+            ? { phase: 'done', text: t('connection:upgrade.serviceDone', { version }) }
             : {
                 phase: 'failed',
-                text: error ?? '服务端升级失败。',
+                text: phrase
+                  ? say(phrase, error)
+                  : (error ?? t('connection:upgrade.serviceFailed')),
                 forcible:
                   code === 'busy' &&
                   service.localeCompare(FORCED_UPGRADE_SINCE, undefined, { numeric: true }) >= 0,
@@ -137,8 +146,10 @@ export default function LoginPage({
           {connectionName && <span className="brand-connection">{connectionName}</span>}
         </div>
         <div className="login-title">
-          <h1>连接代理服务</h1>
-          {form.mode === 'local' && <span className="badge simulation">离线模拟</span>}
+          <h1>{t('connection:login.title')}</h1>
+          {form.mode === 'local' && (
+            <span className="badge simulation">{t('connection:login.simulation')}</span>
+          )}
         </div>
         <p className="login-intro">
           连接你的云端 Claude 工作台。新版服务支持在一个连接中管理多个 Claude 账号。
@@ -203,25 +214,29 @@ export default function LoginPage({
               这里保存服务器连接。Claude 账号在连接后的“账号池”页面添加；原有登录和会话会保留。
             </p>
             {window.desktop?.dev && (
-              <div className="connection-modes" role="group" aria-label="连接方式">
+              <div
+                className="connection-modes"
+                role="group"
+                aria-label={t('connection:login.mode')}
+              >
                 <button
                   type="button"
                   aria-pressed={form.mode === 'local'}
                   onClick={() => change({ mode: 'local' })}
                 >
-                  本地模拟
+                  {t('connection:login.local')}
                 </button>
                 <button
                   type="button"
                   aria-pressed={form.mode === 'remote'}
                   onClick={() => change({ mode: 'remote' })}
                 >
-                  远程代理
+                  {t('connection:login.remote')}
                 </button>
               </div>
             )}
             <label>
-              服务地址
+              {t('connection:login.url')}
               <input
                 autoFocus
                 type="url"
@@ -233,18 +248,18 @@ export default function LoginPage({
             </label>
             {form.mode === 'remote' && (
               <label>
-                服务证书指纹（可选）
+                {t('connection:login.fingerprintOptional')}
                 <input
-                  aria-label="服务证书指纹"
+                  aria-label={t('connection:login.fingerprint')}
                   value={form.fingerprint}
                   onChange={(event) => change({ fingerprint: event.target.value })}
-                  placeholder="留空使用 CA 验证"
+                  placeholder={t('connection:login.fingerprintPlaceholder')}
                   spellCheck={false}
                 />
               </label>
             )}
             <label>
-              服务凭据
+              {t('connection:login.token')}
               <input
                 type="password"
                 value={form.token}
@@ -266,7 +281,7 @@ export default function LoginPage({
                       })
                     }
                   />
-                  记住凭据
+                  {t('connection:login.remember')}
                 </label>
                 <label>
                   <input
@@ -279,7 +294,7 @@ export default function LoginPage({
                       })
                     }
                   />
-                  启动时自动连接
+                  {t('connection:login.autoLogin')}
                 </label>
               </div>
             )}
@@ -318,7 +333,7 @@ export default function LoginPage({
               onClick={() => upgrading.start()}
             >
               <Download />
-              升级客户端到 {upgrade}
+              {t('connection:upgrade.client', { version: upgrade })}
             </button>
           )}
           {older && serviceUpgrade?.phase !== 'done' && (
@@ -329,7 +344,9 @@ export default function LoginPage({
               onClick={() => upgradeService(older)}
             >
               <Download />
-              {serviceUpgrade?.phase === 'running' ? serviceUpgrade.text : '升级服务端'}
+              {serviceUpgrade?.phase === 'running'
+                ? serviceUpgrade.text
+                : t('connection:upgrade.service')}
             </button>
           )}
           {older && serviceUpgrade?.forcible && (
@@ -340,12 +357,12 @@ export default function LoginPage({
               onClick={() => upgradeService(older, true)}
             >
               <Download />
-              强行升级服务端
+              {t('connection:upgrade.serviceForce')}
             </button>
           )}
           {newer && (
             <button className="button login-submit" type="button" onClick={() => showNotes(newer)}>
-              查看 {newer} 的更新内容
+              {t('connection:upgrade.notes', { version: newer })}
             </button>
           )}
           {direct && !upgrading.step && (
@@ -357,14 +374,19 @@ export default function LoginPage({
             >
               <Download />
               {upgrade
-                ? `改从 GitHub 发布页下载 ${direct}`
-                : `从 GitHub 发布页下载并升级到 ${direct}`}
+                ? t('connection:upgrade.fromGithubInstead', { version: direct })
+                : t('connection:upgrade.fromGithub', { version: direct })}
             </button>
           )}
           <button className="button primary login-submit" disabled={connecting || !!upgrading.step}>
             <Unplug />
-            {connecting ? '正在连接选中的服务…' : '连接选中的服务'}
+            {connecting ? t('connection:login.connecting') : t('connection:login.connect')}
           </button>
+          {connecting && cancel && (
+            <button className="button login-submit" type="button" onClick={cancel}>
+              {t('common:cancel')}
+            </button>
+          )}
           <p className="profile-hint">
             只连接选中的服务。使用新版服务端时，账号切换由服务端完成，不需要另填服务器地址。
           </p>
@@ -378,7 +400,7 @@ export default function LoginPage({
         <div className="login-links">
           <button className="project-link" type="button" onClick={openSettings}>
             <Settings />
-            本机设置
+            {t('connection:login.localSettings')}
           </button>
           {project.url && (
             <button className="project-link" type="button" onClick={openProject}>

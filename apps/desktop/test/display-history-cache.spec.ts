@@ -58,7 +58,7 @@ test('history read before shows from disk, the service sends only what came sinc
     if (again) await expect(page.getByLabel('服务地址')).toHaveValue(url);
     else await page.getByLabel('服务地址').fill(url);
     await page.getByLabel('服务凭据').fill(token);
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     await expect(page.locator('.connection-status')).toContainText('已连接');
   };
   const turn = (session: Session, index: number) => {

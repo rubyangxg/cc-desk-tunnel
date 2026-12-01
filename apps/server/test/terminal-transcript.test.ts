@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -22,6 +23,7 @@ import {
   terminalSettings,
   TerminalTranscript,
 } from '../src/terminal-transcript.ts';
+import { zhOf } from './fixtures/zh.ts';
 
 const session = '11111111-2222-4333-8444-555555555555';
 const entry = (uuid: string, type: SessionMessage['type'], message: unknown, extra = {}) =>
@@ -158,10 +160,11 @@ const line = (fields: object) =>
   `${JSON.stringify({ sessionId: session, isSidechain: false, timestamp: '2026-11-06T03:00:00.000Z', ...fields })}\n`;
 const said = (uuid: string, content: unknown, fields = {}) =>
   line({ type: 'user', uuid, message: { role: 'user', content }, ...fields });
-const replied = (uuid: string, id: string, content: unknown[], ttl?: '5m' | '1h') =>
+const replied = (uuid: string, id: string, content: unknown[], ttl?: '5m' | '1h', fields = {}) =>
   line({
     type: 'assistant',
     uuid,
+    ...fields,
     message: {
       id,
       role: 'assistant',
@@ -197,13 +200,13 @@ test('the record is read as the CLI writes it, and a turn shows part by part as 
     return events
       .splice(0)
       .map((event) =>
-        event.type === 'message.user' ||
-        event.type === 'text.delta' ||
-        event.type === 'native.notice'
+        event.type === 'message.user' || event.type === 'text.delta'
           ? `${event.type} ${event.text}`
-          : event.type === 'native.compact'
-            ? `${event.type} ${event.trigger} ${event.previousTokens}`
-            : event.type,
+          : event.type === 'native.notice'
+            ? `${event.type} ${zhOf(event.text)}`
+            : event.type === 'native.compact'
+              ? `${event.type} ${event.trigger} ${event.previousTokens}`
+              : event.type,
       );
   };
   assert.deepEqual(terminalRecord(join(directory, 'none.jsonl'), 0), { messages: [], offset: 0 });
@@ -352,6 +355,103 @@ test('the record is read as the CLI writes it, and a turn shows part by part as 
   writeFileSync(path, said('n1', '新的'));
   assert.deepEqual(read(), []);
   assert.equal(offset, statSync(path).size);
+});
+
+// A prompt typed while the CLI works is handed to the model within the turn and kept in the record as an attachment.
+// It shows where it was handed over, as the turn goes; read whole as the turn ends, by the SDK as the service does,
+// the record shows it no more, nor at the end.
+test('a prompt typed while a terminal turn runs shows where the CLI handed it over', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'cc-desk-tunnel-terminal-queued-'));
+  const config = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(root, 'config');
+  t.after(() => {
+    if (config === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = config;
+    rmSync(root, { recursive: true, force: true });
+  });
+  // The SDK looks for the session in every project when it is given none: the test need not name the project's
+  // directory as the SDK spells it, which differs where the temporary directory has another real path (macOS) or
+  // a short name (Windows).
+  const directory = join(root, 'config', 'projects', 'project');
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, `${session}.jsonl`);
+  writeFileSync(
+    path,
+    said('q1', '看看目录', { parentUuid: null, origin: { kind: 'human' } }) +
+      replied(
+        'a1',
+        'msg_1',
+        [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls' } }],
+        undefined,
+        { parentUuid: 'q1' },
+      ),
+  );
+  const events: EventPayload[] = [];
+  const transcript = new TerminalTranscript((event) => events.push(event));
+  const known = new Set<string>();
+  let offset = 0;
+  const read = () => {
+    const part = terminalRecord(path, offset);
+    offset = part.offset;
+    transcript.accept(part.messages, known);
+    for (const message of part.messages) known.add(message.uuid);
+    return events
+      .splice(0)
+      .map((event) =>
+        event.type === 'message.user' || event.type === 'text.delta'
+          ? `${event.type} ${event.text}`
+          : event.type,
+      );
+  };
+  assert.deepEqual(read(), ['message.user 看看目录', 'tool.requested']);
+  // Typed while the command ran; handed over with its result, beside a task's report.
+  appendFileSync(
+    path,
+    said('r1', [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'a.txt' }], {
+      parentUuid: 'a1',
+    }) +
+      line({ type: 'queue-operation', operation: 'enqueue', content: '顺便看下 b' }) +
+      line({ type: 'queue-operation', operation: 'remove' }) +
+      line({
+        type: 'attachment',
+        uuid: 'h1',
+        parentUuid: 'r1',
+        attachment: {
+          type: 'queued_command',
+          prompt: '顺便看下 b',
+          source_uuid: 'typed-1',
+          commandMode: 'prompt',
+          origin: { kind: 'human' },
+          humanTurn: true,
+        },
+      }) +
+      line({
+        type: 'attachment',
+        uuid: 'h2',
+        parentUuid: 'h1',
+        attachment: {
+          type: 'queued_command',
+          prompt: '<task-notification>完成</task-notification>',
+          source_uuid: 'task-1',
+          commandMode: 'task-notification',
+          origin: { kind: 'task-notification' },
+        },
+      }),
+  );
+  assert.deepEqual(read(), ['tool.result', 'message.user 顺便看下 b']);
+  appendFileSync(
+    path,
+    replied('a2', 'msg_2', [{ type: 'text', text: '好的，b 也看了' }], undefined, {
+      parentUuid: 'h2',
+    }),
+  );
+  assert.deepEqual(read(), ['text.delta 好的，b 也看了']);
+  const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk');
+  const whole = await getSessionMessages(session, { includeSystemMessages: true });
+  assert.ok(whole.some((message) => message.uuid === 'typed-1'));
+  transcript.accept(whole, known);
+  transcript.settle();
+  assert.deepEqual(events, []);
 });
 
 test('the context comes from what the CLI shows in its status line', () => {
@@ -508,4 +608,52 @@ test('the hooks file is read as it grows, and says what the CLI is doing', (t) =
   );
   assert.equal(terminalActivity({ hook_event_name: 'PostToolUse' }), 'working');
   assert.equal(terminalActivity({ hook_event_name: 'PermissionRequest' }), 'waiting');
+});
+
+// A removal on one of the user's computers that the CLI's own check would ask about there: the terminal's CLI runs the
+// service's hook before each Bash or Monitor command, which has it ask about such a removal and leaves the rest.
+test("a terminal's settings have the CLI ask about a removal on one of the user's computers", () => {
+  const directory = mkdtempSync(join(tmpdir(), 'terminal-removal-'));
+  try {
+    const provider = join(directory, 'provider.json');
+    writeFileSync(
+      provider,
+      JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [] }] } }),
+    );
+    const settings = join(directory, 'terminal.json');
+    terminalSettings(
+      settings,
+      join(directory, 'terminal.hooks'),
+      provider,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "/home/alex/it's",
+    );
+    const written = JSON.parse(readFileSync(settings, 'utf8'));
+    // The user's settings, which Claude can write too, cannot turn it off.
+    assert.equal(written.disableAllHooks, false);
+    const hooks = written.hooks.PreToolUse;
+    assert.equal(hooks.length, 2);
+    assert.equal(hooks[0].matcher, 'Edit');
+    assert.equal(hooks[1].matcher, 'Bash|Monitor');
+    const command: string = hooks[1].hooks[0].command;
+    if (process.platform === 'win32') return;
+    const answer = (script: string) =>
+      execFileSync('sh', ['-c', command], {
+        input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_input: { command: script } }),
+      }).toString();
+    assert.deepEqual(JSON.parse(answer(`ssh device-bash <<'SH'\nrm -rf "/home/alex/it's"\nSH`)), {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+        permissionDecisionReason: `Dangerous rm operation on critical path: /home/alex/it's (on device-bash)`,
+      },
+    });
+    assert.equal(answer(`ssh device-bash <<'SH'\nrm -rf "/home/alex/it's/dist"\nSH`), '');
+    assert.equal(answer('rm -rf ~'), '');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

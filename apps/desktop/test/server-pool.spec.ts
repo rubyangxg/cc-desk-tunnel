@@ -48,7 +48,7 @@ test('one-service account dashboard logs in independent accounts, saves policy a
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill(url);
   await page.getByLabel('服务凭据', { exact: true }).fill(token);
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: 'Claude 账号池', exact: true }).click();
   const main = page.getByRole('region', { name: 'Claude 账号池', exact: true });
   await expect(main.getByRole('heading', { name: 'Claude 账号池', exact: true })).toBeVisible();
@@ -110,7 +110,7 @@ test('one-service account dashboard logs in independent accounts, saves policy a
   await page.keyboard.press('Escape');
   await page.reload();
   await page.getByLabel('服务凭据', { exact: true }).fill(token);
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await expect(page.locator('.connection-status')).toContainText('已连接');
   await projectHeading.click({ button: 'right' });
   await expect(resumeOption).toHaveAttribute('aria-checked', 'true');
@@ -166,7 +166,7 @@ test('account pool delete asks for confirmation, keeps history, and protects the
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill(url);
   await page.getByLabel('服务凭据', { exact: true }).fill(token);
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: 'Claude 账号池', exact: true }).click();
   const main = page.getByRole('region', { name: 'Claude 账号池', exact: true });
   const original = page.getByRole('article', {

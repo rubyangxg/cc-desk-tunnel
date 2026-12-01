@@ -2,6 +2,7 @@ import { test, expect, _electron } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { connectionArgs } from './helpers.ts';
 
 test.use({ trace: 'off' });
 const project = resolve('.local/gui-subscription/中文 项目');
@@ -84,7 +85,18 @@ test('official subscription: account metrics, Windows execution, running input, 
         entry[1] !== undefined && entry[0] !== 'ELECTRON_RUN_AS_NODE',
     ),
   );
-  const app = await _electron.launch({ args: [resolve('apps/desktop'), '--smoke-test'], env });
+  const profile = resolve('.local/ui-test/profile-native');
+  const start = (fresh = false) =>
+    _electron.launch({
+      args: [
+        resolve('apps/desktop'),
+        '--smoke-test',
+        '--lang=zh-CN',
+        ...connectionArgs(profile, fresh),
+      ],
+      env,
+    });
+  let app = await start(true);
   const errors: string[] = [];
   try {
     await app.evaluate(({ dialog }, path) => {
@@ -97,7 +109,7 @@ test('official subscription: account metrics, Windows execution, running input, 
       await page.getByLabel('服务地址', { exact: true }).fill(connection.url);
       await page.getByLabel('服务证书指纹', { exact: true }).fill(connection.fingerprint ?? '');
       await page.getByLabel('服务凭据', { exact: true }).fill(connection.token);
-      await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+      await page.getByRole('button', { name: '连接', exact: true }).click();
       await expect(page.locator('.connection-status')).toContainText('已连接', { timeout: 45000 });
     }
     await connect();

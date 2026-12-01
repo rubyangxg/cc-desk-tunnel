@@ -1,0 +1,83 @@
+{
+  "pending": {
+    "apps/cli/src/main.mjs": 1,
+    "apps/desktop/electron/connection-profiles.cjs": 8,
+    "apps/desktop/electron/file-pool.cjs": 1,
+    "apps/desktop/electron/main.cjs": 5,
+    "apps/desktop/electron/quota-probe.mjs": 15,
+    "apps/desktop/electron/shared-document.cjs": 8,
+    "apps/desktop/electron/translation.cjs": 15,
+    "apps/desktop/src/accountPool.ts": 19,
+    "apps/desktop/src/AccountPoolPanel.tsx": 25,
+    "apps/desktop/src/App.tsx": 49,
+    "apps/desktop/src/client.ts": 7,
+    "apps/desktop/src/Composer.tsx": 23,
+    "apps/desktop/src/connections.ts": 6,
+    "apps/desktop/src/Connections.tsx": 14,
+    "apps/desktop/src/displayHistoryCache.ts": 1,
+    "apps/desktop/src/historyCache.ts": 1,
+    "apps/desktop/src/LoginPage.tsx": 14,
+    "apps/desktop/src/Rail.tsx": 2,
+    "apps/desktop/src/ReconnectNotice.tsx": 10,
+    "apps/desktop/src/ReplyTranslation.tsx": 9,
+    "apps/desktop/src/ServerAccountPool.tsx": 116,
+    "apps/desktop/src/SessionBar.tsx": 9,
+    "apps/desktop/src/sessionCatalog.ts": 3,
+    "apps/desktop/src/SessionDialogs.tsx": 3,
+    "apps/desktop/src/SettingsPanel.tsx": 2,
+    "apps/desktop/src/SharedDocument.tsx": 15,
+    "apps/desktop/src/sharedHistory.ts": 24,
+    "apps/desktop/src/sharedHistoryStore.ts": 12,
+    "apps/desktop/src/Sidebar.tsx": 1,
+    "apps/desktop/src/transcript.ts": 6,
+    "apps/desktop/src/TranslationSettings.tsx": 34,
+    "apps/desktop/src/UnifiedAccountPool.tsx": 44,
+    "apps/desktop/src/useAccountPool.ts": 5,
+    "apps/desktop/src/usePoolRotation.ts": 102,
+    "apps/desktop/src/useSessionCatalog.ts": 2,
+    "apps/server/src/account-pool.ts": 8,
+    "apps/server/src/claude-stream.ts": 4,
+    "apps/server/src/claude.ts": 10,
+    "apps/server/src/diagnostics.ts": 5,
+    "apps/server/src/native-goal.ts": 2,
+    "apps/server/src/native-store-worker.ts": 1,
+    "apps/server/src/native-store.ts": 2,
+    "apps/server/src/pool-handoff.ts": 17,
+    "apps/server/src/server.ts": 63,
+    "apps/server/src/updates.ts": 1
+  },
+  "kept": {
+    "apps/server/src/simulation.ts": {
+      "count": 40,
+      "reason": "The offline simulation stands in for Claude: its replies and tool output are sample content the UI tests read, not the program’s text."
+    },
+    "apps/server/src/store.ts": {
+      "count": 3,
+      "reason": "The note beside the pre-upgrade history backup, a file for whoever runs the server; it is written in Chinese and English both."
+    },
+    "apps/desktop/src/SettingsPage.tsx": {
+      "count": 1,
+      "reason": "Two ideographic spaces part the figures of the session bar preview: spacing, not text."
+    },
+    "apps/desktop/src/setting-fields.ts": {
+      "count": 1,
+      "reason": "A list typed into a field may be parted by a full-width comma: input parsing, not text."
+    },
+    "apps/desktop/electron/connections.cjs": {
+      "count": 2,
+      "reason": "主连接 is the name earlier versions gave the first connection: compared when an old profile is moved, not shown."
+    },
+    "apps/cli/src/settings.mjs": {
+      "count": 5,
+      "reason": "What may be typed for on, off and default: the words of both languages are taken, whatever the language shown."
+    },
+    "apps/cli/src/config.mjs": {
+      "count": 1,
+      "reason": "主连接 is the name earlier desktop versions gave the first connection: compared when reading its profile, not shown."
+    },
+    "apps/desktop/src/CcdtDialog.tsx": {
+      "count": 1,
+      "reason": "The anchor of a heading of the README, which is written in Chinese: an address, not text."
+    }
+  }
+}

@@ -34,6 +34,7 @@ test('effort drag previews continuously, saves on release and keeps the menu ope
         send({
           type: 'ready',
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId,
           adapter: 'claude-code',
@@ -114,7 +115,7 @@ test('effort drag previews continuously, saves on release and keeps the menu ope
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-effort-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.locator('.session-select').filter({ hasText: session.title }).click();
   await page.getByRole('button', { name: '模型与推理强度', exact: true }).click();
   const menu = page.getByRole('dialog', { name: '模型与推理强度', exact: true });

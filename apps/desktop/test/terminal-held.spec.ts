@@ -100,7 +100,7 @@ for (const modern of [true, false])
     await page
       .getByLabel('服务凭据', { exact: true })
       .fill('test-only-terminal-token-with-enough-length');
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     const row = page.locator('.session-row').filter({ hasText: '终端里的会话' });
     await row.locator('.session-select').click();
     const status = page.locator('.transcript > .run-indicator');

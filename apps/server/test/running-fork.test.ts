@@ -179,7 +179,12 @@ for (const mode of ['prefix', 'not-persisted', 'rotated', 'finishes'] as const)
       server.store.continuationContext(source.id, 'completed progress');
       const before = server.store.snapshot(source.id);
       const requestId = randomUUID();
-      const command = JSON.stringify({ type: 'session.fork', sessionId: source.id, requestId });
+      const command = JSON.stringify({
+        type: 'session.fork',
+        sessionId: source.id,
+        requestId,
+        title: 'Fork',
+      });
       socket.send(command);
       const finishing =
         mode === 'finishes'

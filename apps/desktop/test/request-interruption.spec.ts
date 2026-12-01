@@ -49,6 +49,7 @@ for (const delivery of ['not_sent', 'unconfirmed', 'received'] as const) {
           reply({
             type: 'ready',
             protocolVersion: PROTOCOL_VERSION,
+            serverDeviceId: '00000000-0000-4000-8000-000000000001',
             version: '0.3.15',
             connectionId,
             adapter: 'claude-code',
@@ -77,7 +78,7 @@ for (const delivery of ['not_sent', 'unconfirmed', 'received'] as const) {
     await page
       .getByLabel('服务凭据', { exact: true })
       .fill('test-only-message-edit-token-long-enough');
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     const expand = page.getByRole('button', { name: '展开会话列表', exact: true });
     if (await expand.isVisible()) await expand.click();
     await page.locator('.session-select').filter({ hasText: session.title }).click();

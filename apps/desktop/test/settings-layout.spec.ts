@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROTOCOL_VERSION } from '@cc-desk-tunnel/protocol';
-import { login, screenshots } from './helpers.ts';
+import { connectionArgs, login, screenshots } from './helpers.ts';
 
 const shots = resolve(screenshots, 'settings-layout');
 const every = [
@@ -16,6 +16,7 @@ const every = [
   '快捷键',
   '上下文与缓存',
   '浏览器访问',
+  '插件',
   '账号与额度',
   'CLI 设置',
   '全局说明',
@@ -49,6 +50,7 @@ async function serve(page: Page, url: string, shells?: string[], chosen: unknown
           type: 'ready',
           features: ['idle-compaction'],
           protocolVersion: PROTOCOL_VERSION,
+          serverDeviceId: '00000000-0000-4000-8000-000000000001',
           version: '0.0.1',
           connectionId: randomUUID(),
           adapter: 'claude-code',
@@ -113,6 +115,7 @@ async function serve(page: Page, url: string, shells?: string[], chosen: unknown
             includeGitInstructions: null,
             enableArtifact: null,
             toolSearch: null,
+            todoTools: null,
             denyInsteadOfPrompting: null,
             blockWritesOutsideWorkingDirectories: null,
           },
@@ -180,7 +183,7 @@ test('each settings page opens from its group in the side list', async ({ page }
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-settings-layout-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await picture(
     page,
     resolve(shots, 'browser'),
@@ -199,7 +202,7 @@ test('the shell Claude prefers on this computer is chosen there, Git Bash once i
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-settings-layout-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   await page
@@ -229,7 +232,7 @@ test('the shell Claude prefers on this computer is chosen there, Git Bash once i
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-settings-layout-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   const sections = page.getByRole('navigation', { name: '设置分类' });
@@ -264,7 +267,7 @@ test('Electron: this computer’s settings as the desktop client shows them', as
   const profile = resolve('.local/ui-test/profile-settings-layout');
   rmSync(profile, { recursive: true, force: true });
   const application = await _electron.launch({
-    args: [resolve('apps/desktop'), '--smoke-test', `--user-data-dir=${profile}`],
+    args: [resolve('apps/desktop'), '--smoke-test', '--lang=zh-CN', ...connectionArgs(profile)],
     env,
   });
   try {
