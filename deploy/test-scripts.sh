@@ -254,19 +254,19 @@ grep -q 'running version 1.3.0' "$TEMP/reinstall.log"
 # The version shown is the one running, not the program here, which an upgrade from the client leaves behind.
 release 1.5.0
 printf "n\n" | MOCK_RUNNING=1.4.7 bash "$TEMP/install.sh" > "$TEMP/running.log"
-grep -q '（运行版本 1.4.7），最新版本 1.5.0' "$TEMP/running.log"
+grep -q '(running version 1.4.7); the newest version is 1.5.0' "$TEMP/running.log"
 # Stopped: the data directory's program where it is the newer one, as the container would start it.
 printf "n\n" | STOPPED=1 bash "$TEMP/install.sh" > "$TEMP/stopped.log"
-grep -q '（运行版本 1.4.0），' "$TEMP/stopped.log"
+grep -q '(running version 1.4.0)' "$TEMP/stopped.log"
 mkdir -p "$TEMP/installed-data/program/1.4.8/apps/server/src"
 touch "$TEMP/installed-data/program/1.4.8/apps/server/src/main.ts"
 echo 1.4.8 > "$TEMP/installed-data/program/current"
 printf "n\n" | STOPPED=1 bash "$TEMP/install.sh" > "$TEMP/stopped.log"
-grep -q '（运行版本 1.4.8），' "$TEMP/stopped.log"
+grep -q '(running version 1.4.8)' "$TEMP/stopped.log"
 echo 1.3.9 > "$TEMP/installed-data/program/current"
 mv "$TEMP/installed-data/program/1.4.8" "$TEMP/installed-data/program/1.3.9"
 printf "n\n" | STOPPED=1 bash "$TEMP/install.sh" > "$TEMP/stopped.log"
-grep -q '（运行版本 1.4.0），' "$TEMP/stopped.log"
+grep -q '(running version 1.4.0)' "$TEMP/stopped.log"
 bash "$CC_DESK_TUNNEL_COMMAND" uninstall > /dev/null
 test ! -e "$CC_DESK_TUNNEL_COMMAND"
 

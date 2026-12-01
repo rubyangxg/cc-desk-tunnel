@@ -183,7 +183,7 @@ test('each settings page opens from its group in the side list', async ({ page }
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-settings-layout-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await picture(
     page,
     resolve(shots, 'browser'),
@@ -202,7 +202,7 @@ test('the shell Claude prefers on this computer is chosen there, Git Bash once i
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-settings-layout-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   await page
@@ -232,7 +232,7 @@ test('the shell Claude prefers on this computer is chosen there, Git Bash once i
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-settings-layout-token-with-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   const sections = page.getByRole('navigation', { name: '设置分类' });

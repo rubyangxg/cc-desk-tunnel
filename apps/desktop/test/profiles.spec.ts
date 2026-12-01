@@ -56,7 +56,7 @@ test('saved profiles share local projects, restore server history, isolate draft
   await page.getByLabel('服务凭据', { exact: true }).filter({ visible: true }).fill(first.token);
   await page.getByRole('button', { name: '保存配置', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('代理服务配置已保存。');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await expect(page.locator('.connection-status:visible')).toContainText('工作账号');
   const title = await createSession(page, '账号A会话');
   await send(page, '切换服务前保留的历史消息');
@@ -71,7 +71,7 @@ test('saved profiles share local projects, restore server history, isolate draft
   await page.getByLabel('服务名称', { exact: true }).filter({ visible: true }).fill('个人账号');
   await page.getByLabel('服务地址', { exact: true }).filter({ visible: true }).fill(secondUrl);
   await page.getByLabel('服务凭据', { exact: true }).filter({ visible: true }).fill(secondToken);
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await expect(page.locator('.connection-status:visible')).toContainText('个人账号');
   await expect(page.locator('.session-source:visible')).toContainText('当前会话来源：个人账号');
   await expect(
@@ -95,7 +95,7 @@ test('saved profiles share local projects, restore server history, isolate draft
     '',
   );
   await page.getByLabel('服务凭据', { exact: true }).filter({ visible: true }).fill(first.token);
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await expect(page.locator('.session-source:visible')).toContainText('当前会话来源：工作账号');
   await expect(
     page.getByRole('button', { name: '新建会话 · D:\\个人项目', exact: true }),

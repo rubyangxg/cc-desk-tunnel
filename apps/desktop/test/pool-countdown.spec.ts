@@ -80,7 +80,7 @@ test('quota countdown follows server waits, ticks every second and shows account
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18893/ws');
   await page.getByLabel('服务凭据', { exact: true }).fill('offline-countdown-token-12345678');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: 'Claude 账号池', exact: true }).click();
   const banner = page.getByLabel('额度重置倒计时', { exact: true });
   const timer = banner.getByRole('timer');

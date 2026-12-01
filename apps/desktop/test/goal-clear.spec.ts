@@ -82,7 +82,7 @@ test('goal banner shows clear control that sends /goal clear after confirm', asy
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18892/ws');
   await page.getByLabel('服务凭据', { exact: true }).fill('offline-goal-clear-token-1234567890');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.locator('.session-select').filter({ hasText: session.title }).click();
   const banner = page.getByRole('status', { name: '会话目标' });
   await expect(banner).toContainText('目标进行中');
@@ -183,7 +183,7 @@ test('goal clear stays available while a native run is active', async ({ page })
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18892/ws');
   await page.getByLabel('服务凭据', { exact: true }).fill('offline-goal-clear-run-token-123456');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.locator('.session-select').filter({ hasText: session.title }).click();
   const clear = page
     .getByRole('status', { name: '会话目标' })

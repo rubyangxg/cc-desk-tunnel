@@ -150,7 +150,7 @@ test("a terminal's turns fold as a chat's do, each once its CLI waits for the ne
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-terminal-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   const transcript = page.locator('.transcript');
   const open = async (title: string) => {
     await page

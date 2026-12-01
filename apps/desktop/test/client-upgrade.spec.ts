@@ -162,7 +162,7 @@ test('an upgrade from the service shows each step in place of its buttons, says 
   await expect(status).toContainText('正在连接服务端…');
   await expect(fromService).toHaveCount(0);
   await expect(fromGithub).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '连接选中的服务', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '连接', exact: true })).toBeDisabled();
   await progress(page, {
     source: 'service',
     phase: 'downloading',

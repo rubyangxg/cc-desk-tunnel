@@ -69,7 +69,7 @@ test('setup token can be configured before any session, stays masked, and ordina
   await page.goto('/');
   await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18921/ws');
   await page.getByLabel('服务凭据', { exact: true }).fill('test-only-account-connection-token');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await page.getByRole('button', { name: '设置与账号', exact: true }).click();
   await page.getByRole('menuitem', { name: '设置', exact: true }).click();
   await page

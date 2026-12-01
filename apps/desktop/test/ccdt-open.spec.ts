@@ -110,7 +110,7 @@ test('a session opens in ccdt signed in as the window is, or the window says how
     await page.getByRole('button', { name: '本地模拟', exact: true }).click();
     await page.getByLabel('服务地址', { exact: true }).fill(url);
     await page.getByLabel('服务凭据', { exact: true }).fill(token);
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     const row = page.locator('.session-row').filter({ hasText: session.title });
     const open = async () => {
       await row.click({ button: 'right' });

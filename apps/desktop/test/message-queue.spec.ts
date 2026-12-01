@@ -98,7 +98,7 @@ for (const supported of [true, false]) {
     await page.goto('/');
     await page.getByLabel('服务地址', { exact: true }).fill('ws://127.0.0.1:18896/ws');
     await page.getByLabel('服务凭据', { exact: true }).fill('offline-queue-test-token-123456');
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     await page.locator('.session-select').filter({ hasText: session.title }).click();
     const input = page.getByRole('textbox', { name: '消息', exact: true });
     await input.fill('first');

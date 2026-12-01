@@ -53,7 +53,7 @@ async function connect(page: Page, version: string, sessions: Session[]) {
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-upgrade-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await expect(page.locator('.session-row')).toHaveCount(sessions.length);
   return installs;
 }

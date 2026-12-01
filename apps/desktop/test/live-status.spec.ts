@@ -146,7 +146,7 @@ test('a run tells what it is doing, background tasks tell they are alive, and th
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-status-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   const open = (session: Session) =>
     page
       .locator('.session-row')
@@ -195,7 +195,7 @@ test('a run tells what it is doing, background tasks tell they are alive, and th
   await page
     .getByLabel('服务凭据', { exact: true })
     .fill('test-only-status-token-with-enough-length');
-  await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+  await page.getByRole('button', { name: '连接', exact: true }).click();
   await open(waiting);
   await expect(quota).toHaveText('5 小时 7% · 每周 78%');
   await expect(quota).toHaveClass(/warn/);

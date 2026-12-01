@@ -49,7 +49,7 @@ for (const modern of [true, false])
     await page
       .getByLabel('服务凭据', { exact: true })
       .fill('test-only-quota-token-with-enough-length');
-    await page.getByRole('button', { name: '连接选中的服务', exact: true }).click();
+    await page.getByRole('button', { name: '连接', exact: true }).click();
     await expect.poll(() => watched).toEqual(modern ? [true] : []);
 
     await page.getByRole('button', { name: '设置与账号', exact: true }).click();
