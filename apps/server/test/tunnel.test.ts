@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  DEVICE_FILES,
   Door,
   deviceHosts,
   probeOutput,
@@ -11,10 +12,10 @@ import {
   Tunnel,
   writeDevices,
 } from '../src/tunnel.ts';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { connect, createServer } from 'node:net';
 import type { Socket } from 'node:net';
 import { once } from 'node:events';
@@ -203,10 +204,15 @@ test('a session reaches its device by ssh, scp and sftp of its own, and every ot
   const ssh = sessionSsh(directory, session, { configPath: door });
   assert.equal(existsSync(join(directory, 'session-ssh', `${session}.conf`)), false);
   assert.equal(ssh.configPath, join(directory, 'session-ssh', session, 'config'));
+  // Then, where the service runs as made for it, what a device's name that nothing above took comes to.
+  const [written, offline] = readFileSync(ssh.configPath, 'utf8').split(
+    /^(?=Host device device-\*$)/m,
+  );
   assert.equal(
-    readFileSync(ssh.configPath, 'utf8'),
+    written,
     `Include ${JSON.stringify(door)}\nInclude ${JSON.stringify(join(directory, 'devices', 'hosts'))}\nHost * !device !device-*\n  Include ~/.ssh/config /etc/ssh/ssh_config\n`,
   );
+  assert.equal(offline !== undefined, process.platform !== 'win32');
   for (const name of ['ssh', 'scp', 'sftp'])
     assert.match(
       readFileSync(join(ssh.bin!, name), 'utf8'),
@@ -237,6 +243,12 @@ test('a session reaches its device by ssh, scp and sftp of its own, and every ot
   // With none of the user's computers listed yet the session still reaches its own, and `devices` says so.
   const devices = () => execFileSync(join(ssh.bin!, 'devices'), { encoding: 'utf8' });
   assert.equal(devices(), "None of the user's computers is online.\n");
+  // A computer that is not online: ssh says so, where it would otherwise fail to look the name up.
+  for (const host of ['device-gone', 'device-gone-zsh']) {
+    const result = spawnSync(join(ssh.bin!, 'ssh'), [host, 'true'], { encoding: 'utf8' });
+    assert.equal(result.status, 255);
+    assert.match(result.stderr, new RegExp(`^${host} is not online now: .* Run devices `));
+  }
 });
 test("the user's computers online are hosts of every session, each by a name of its own", (t) => {
   // A name gives the host name; a name with nothing to give, one taken already, or one a shell would end, the
@@ -624,6 +636,11 @@ test('a device keeps one door: commands begun while it is away wait for its next
   assert.notEqual(port, first.tunnel.port);
   assert.match(config, /ConnectTimeout 16\b/);
   assert.match(readFileSync(join(door.directory, 'known_hosts'), 'utf8'), /first/);
+  // The file panel's copy, which SSH reads as the service, unconfined, is out of the directory sessions may change.
+  const filesConfig = door.files!.configPath;
+  assert.ok(filesConfig.startsWith(join(directory, DEVICE_FILES) + sep));
+  assert.match(readFileSync(filesConfig, 'utf8'), new RegExp(`Port ${port}\\b`));
+  assert.ok(!readFileSync(filesConfig, 'utf8').includes(door.directory));
 
   // Through the door the connection is the tunnel's like any other.
   const firstCarrier = await first.carrier();
@@ -645,6 +662,13 @@ test('a device keeps one door: commands begun while it is away wait for its next
   assert.equal(door.ssh!.configPath, configPath);
   assert.match(readFileSync(join(door.directory, 'known_hosts'), 'utf8'), /second/);
   assert.equal(readFileSync(join(door.directory, 'identity'), 'utf8'), 'private second\n');
+  assert.equal(
+    readFileSync(
+      join(directory, DEVICE_FILES, door.directory.split(sep).pop()!, 'identity'),
+      'utf8',
+    ),
+    'private second\n',
+  );
   const secondCarrier = await second.carrier();
   const joined = accept((await secondCarrier.next()).stream);
   waiting.write('late');

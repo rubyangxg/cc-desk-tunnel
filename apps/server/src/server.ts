@@ -14,6 +14,7 @@ import { totalmem } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, RequestListener } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { createServer as createHttpsServer } from 'node:https';
 import { WebSocket, WebSocketServer, createWebSocketStream } from 'ws';
 import { nativeStore } from './native-store.ts';
@@ -534,6 +535,26 @@ export function createProxyServer(options: ServerOptions) {
     maxPayload: MAX_FRAME_BYTES,
     perMessageDeflate: { serverNoContextTakeover: true, clientNoContextTakeover: true },
   });
+  // Hands a connection that took a place among those not signed in to the WebSocket library. The connection gives
+  // the place back once it is one (see `wss.on('connection')`); until then the socket does, as the library may
+  // refuse a handshake and close the socket without ever handing it over.
+  function handOver(
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    gate: Throttle,
+    address: string,
+    details: Record<string, unknown>,
+  ) {
+    let handed = false;
+    socket.once('close', () => {
+      if (!handed) gate.leave(address);
+    });
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      handed = true;
+      wss.emit('connection', ws, address, details);
+    });
+  }
   server.on('upgrade', (request, socket, head) => {
     if (!closing && web.matchesUpgrade(request)) {
       const address = web.address(request);
@@ -546,13 +567,11 @@ export function createProxyServer(options: ServerOptions) {
         socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
         return;
       }
-      wss.handleUpgrade(request, socket, head, (ws) =>
-        wss.emit('connection', ws, address, {
-          browser: session.id,
-          origin: originOf(request),
-          proxied: web.proxied(request),
-        }),
-      );
+      handOver(request, socket, head, web.throttle, address, {
+        browser: session.id,
+        origin: originOf(request),
+        proxied: web.proxied(request),
+      });
       return;
     }
     if (
@@ -570,9 +589,7 @@ export function createProxyServer(options: ServerOptions) {
       );
       return;
     }
-    wss.handleUpgrade(request, socket, head, (ws) =>
-      wss.emit('connection', ws, address, { origin: originOf(request) }),
-    );
+    handOver(request, socket, head, throttle, address, { origin: originOf(request) });
   });
 
   function send(peer: Peer, message: ServerMessage) {
@@ -3486,8 +3503,8 @@ export function createProxyServer(options: ServerOptions) {
     files.serve(stream, (target) => {
       if (target === 'server') return files.ownServer();
       const ssh = seats.get(target)?.door;
-      return ssh?.ready && ssh.ssh
-        ? [program('ssh'), '-F', ssh.ssh.configPath, '-s', 'device', 'sftp']
+      return ssh?.ready && ssh.files
+        ? [program('ssh'), '-F', ssh.files.configPath, '-s', 'device', 'sftp']
         : undefined;
     });
     return true;
