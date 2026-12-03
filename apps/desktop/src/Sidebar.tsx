@@ -23,7 +23,7 @@ import { deviceName } from './device.ts';
 import NoticeBell from './NoticeBell.tsx';
 import type { Notifications } from './notifications.ts';
 import { ago, pathKey, projectName } from './paths.ts';
-import { setPrefs, toggled, usePrefs } from './prefs.ts';
+import { setPrefs, setQuietDevice, toggled, usePrefs } from './prefs.ts';
 import { IconButton } from './ui.tsx';
 import { terminalState } from './RunStatus.tsx';
 import type { MenuPosition } from './ui.tsx';
@@ -75,6 +75,7 @@ export default function Sidebar({
   refreshing,
   notifications,
   select,
+  openSettingsSection,
   newSession,
   addProject,
   createInProject,
@@ -82,6 +83,7 @@ export default function Sidebar({
   createElsewhere,
   sessionMenu,
   projectMenu,
+  deviceMenu,
   footer,
 }: {
   sources?: Record<string, string>;
@@ -110,12 +112,15 @@ export default function Sidebar({
 
   notifications: Notifications;
   select: (sessionId: string) => void;
+  openSettingsSection?: (section: 'mcp') => void;
   newSession: () => void;
   addProject: () => void;
   createInProject: (path: string) => void;
   sessionMenu: (session: Session, position: MenuPosition) => void;
   // Absent where projects are not managed.
   projectMenu?: (project: Project, position: MenuPosition) => void;
+  // Opens actions for another computer listed in the sidebar.
+  deviceMenu?: (device: { id: string; name: string }, position: MenuPosition) => void;
   footer?: ReactNode;
 }) {
   const t = useT();
@@ -363,7 +368,11 @@ export default function Sidebar({
     <aside className="sidebar" ref={aside}>
       <div className="sidebar-brand">
         <span className="brand">CC Desk Tunnel</span>
-        <NoticeBell notifications={notifications} open={select} />
+        <NoticeBell
+          notifications={notifications}
+          open={select}
+          openSettings={openSettingsSection}
+        />
         <IconButton
           title={searching ? t('nav:closeSearch') : t('nav:search')}
           onClick={() => {
@@ -522,9 +531,20 @@ export default function Sidebar({
                   !!search.trim() || !prefs.collapsedElsewhere.includes(key);
                 const projects = [...device.projects.entries()];
                 const plainKey = `${id}\n`;
+                const quiet = !!id && prefs.notify.quietDevices.includes(id);
                 return (
                   <Fragment key={id}>
-                    <div className="list-heading">
+                    <div
+                      className="list-heading elsewhere-device"
+                      onContextMenu={(event) => {
+                        if (!id || !deviceMenu) return;
+                        event.preventDefault();
+                        deviceMenu(
+                          { id, name: device.name },
+                          { x: event.clientX, y: event.clientY },
+                        );
+                      }}
+                    >
                       {foldToggle({
                         open: open(id),
                         label: t('nav:deviceLabel', { name: device.name }),
@@ -536,9 +556,35 @@ export default function Sidebar({
                         ],
                         toggle: foldElsewhere(id),
                       })}
+                      {quiet && (
+                        <button
+                          type="button"
+                          className="session-muted device-quiet-mark"
+                          title={t('nav:deviceQuiet', { name: device.name })}
+                          aria-label={t('nav:deviceQuiet', { name: device.name })}
+                          onClick={() => setQuietDevice(id, false)}
+                        >
+                          <BellOff />
+                        </button>
+                      )}
                       <span className={`device-state${device.online ? ' online' : ''}`}>
                         {device.online ? t('nav:online') : t('nav:offline')}
                       </span>
+                      {id && deviceMenu && (
+                        <IconButton
+                          title={t('nav:deviceActions', { name: device.name })}
+                          className="row-action"
+                          onClick={(event) => {
+                            const box = event.currentTarget.getBoundingClientRect();
+                            deviceMenu(
+                              { id, name: device.name },
+                              { x: box.left, y: box.bottom + 4 },
+                            );
+                          }}
+                        >
+                          <Ellipsis />
+                        </IconButton>
+                      )}
                     </div>
                     {open(id) &&
                       projects.map(([path, { project, sessions: members }]) => {

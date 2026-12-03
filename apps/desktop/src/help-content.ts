@@ -1,5 +1,6 @@
 import {
   BellRing,
+  Blocks,
   Bot,
   Brain,
   CalendarClock,
@@ -97,7 +98,8 @@ export type Figure =
   | 'tasks'
   | 'notify'
   | 'forward'
-  | 'forward-request';
+  | 'forward-request'
+  | 'mcp';
 export type Article = {
   id: string;
   group: GroupId;
@@ -503,7 +505,6 @@ const shapes: ArticleShape[] = [
     ],
     related: ['devices', 'always-online', 'approval'],
   },
-  // Sources: mcp (claude mcp add, --transport http, --scope user)
   {
     id: 'forwards',
     group: 'devices',
@@ -524,11 +525,39 @@ const shapes: ArticleShape[] = [
       { kind: 'callout', key: 'note1', tone: 'note' },
       { kind: 'heading', id: 'mcp' },
       { kind: 'p', key: 'p4' },
-      { kind: 'code', key: 'code2' },
-      { kind: 'prompts', key: 'prompts2' },
-      { kind: 'callout', key: 'note2', tone: 'note' },
     ],
-    related: ['remote-ops', 'always-online', 'safety'],
+    related: ['mcp', 'remote-ops', 'always-online', 'safety'],
+  },
+  {
+    id: 'mcp',
+    group: 'devices',
+    icon: Blocks,
+    since: '0.3.25',
+    blocks: [
+      { kind: 'heading', id: 'where' },
+      { kind: 'table', key: 'table1' },
+      { kind: 'p', key: 'p0' },
+      { kind: 'figure', name: 'mcp' },
+      { kind: 'p', key: 'p1' },
+      { kind: 'heading', id: 'add' },
+      { kind: 'steps', key: 'steps1', targets: [{ settings: 'mcp' }, null, null] },
+      { kind: 'heading', id: 'kinds' },
+      { kind: 'table', key: 'table2' },
+      { kind: 'code', key: 'code2' },
+      { kind: 'heading', id: 'claude' },
+      { kind: 'p', key: 'p2' },
+      { kind: 'prompts', key: 'prompts1' },
+      { kind: 'heading', id: 'ccdt' },
+      { kind: 'code', key: 'code1' },
+      { kind: 'p', key: 'p3' },
+      { kind: 'heading', id: 'servers' },
+      { kind: 'p', key: 'p4' },
+      { kind: 'list', key: 'list2' },
+      { kind: 'heading', id: 'status' },
+      { kind: 'list', key: 'list1' },
+      { kind: 'callout', key: 'note1', tone: 'note' },
+    ],
+    related: ['forwards', 'devices', 'always-online', 'ccdt'],
   },
   {
     id: 'always-online',
@@ -1264,6 +1293,8 @@ const shapes: ArticleShape[] = [
       { kind: 'heading', id: 'mute', since: '0.3.23', news: true },
       { kind: 'figure', name: 'notify', since: '0.3.23' },
       { kind: 'list', key: 'list2', since: '0.3.23' },
+      { kind: 'heading', id: 'quiet-devices', since: '0.3.25', news: true },
+      { kind: 'list', key: 'list3', since: '0.3.25' },
       {
         kind: 'actions',
         key: 'actions1',

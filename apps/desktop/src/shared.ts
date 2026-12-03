@@ -15,7 +15,8 @@ export type Shared = {
   busy: { name: string; runs: Run[] }[];
 };
 
-const boot = window.desktop?.boot;
+const desktop = typeof window === 'undefined' ? undefined : window.desktop;
+const boot = desktop?.boot;
 const values: Shared = { connections: [], busy: [], ...boot?.shared };
 const listeners = new Set<() => void>();
 const changes = new Set<(key: keyof Shared, value: unknown) => void>();
@@ -23,7 +24,7 @@ function changed(key: keyof Shared, value: unknown) {
   for (const listener of listeners) listener();
   for (const listener of changes) listener(key, value);
 }
-window.desktop?.onSharedChanged((key, value) => {
+desktop?.onSharedChanged((key, value) => {
   values[key] = value as never;
   changed(key, value);
 });
@@ -50,7 +51,7 @@ export function saveShared(key: 'prefs' | 'projects', value: unknown) {
   if (JSON.stringify(values[key]) === JSON.stringify(value)) return;
   values[key] = value;
   changed(key, value);
-  void window.desktop?.saveShared(key, value).catch(() => {});
+  void desktop?.saveShared(key, value).catch(() => {});
 }
 // The first connection had these values to itself before they were shared, and brings them along.
 export function shareOnce(key: 'prefs' | 'projects', value: unknown) {

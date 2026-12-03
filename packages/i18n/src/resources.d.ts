@@ -194,8 +194,8 @@ export type Resources = {
   };
   cli: {
     help: {
-      main: 'ccdt：在自己的终端里使用 CC Desk Tunnel 服务端上的原版 Claude Code，与图形客户端共用会话。\n\n用法：\n  ccdt                   接着当前目录这个项目最近的会话；没有就新建\n  ccdt -r                从当前项目的会话里选一个打开（加 --all 从全部会话里选）\n  ccdt new [标题]        在当前目录新建会话\n  ccdt sessions [--all]  列出当前项目的会话；--all 列出全部；--json 输出 JSON\n  ccdt online            不开终端，让这台电脑保持在线，Claude 可以在这里执行命令；\n                         断线自动重连，Ctrl+C 结束。无图形界面的服务器上可放到后台运行\n  ccdt forward           端口转发：列出；add <端口> <地址> [名称] 添加，remove 删除，on|off 开关；\n                         添加和打开须在终端里确认\n  ccdt usage             订阅额度与调用统计\n  ccdt config            查看和修改设置：在终端里用方向键逐项选择\n  ccdt config 名称 [值]  查看或修改一项，供脚本使用；值写 default 恢复默认\n  ccdt server            已登录的服务端：选一个作为默认连接的，或登录新的\n  ccdt login [wss 地址]  登录服务端；不写地址时从图形客户端保存的里选。--fingerprint 证书指纹，\n                         --token-stdin 从标准输入读凭据，--no-save 不保存\n  ccdt logout            退出一个服务端（登录了几个时先选），其他的不受影响\n  ccdt open <会话 ID>    按 ID 打开（ID 可只写开头几位），供脚本使用\n  ccdt upgrade [--yes]   升级服务端（升级前会问；--yes 不问），再把 ccdt 换成与服务端相同的版本；\n                         有会话正在运行时会说明，可以选择强行升级（--force 不问）\n  ccdt upgrade --check   只检查有没有新版本\n  ccdt --version         版本，须与服务端相同\n\n供程序和其他 agent 使用（写法同 claude -p；详见 ccdt help agents）：\n  ccdt -p "任务"         在当前目录的项目里新建会话、发出任务，这一轮结束后输出 Claude 的回复\n                         -c 接最近的会话，-r <会话> 接指定的会话，--bg 发出后立即返回\n  ccdt status <会话>     在做什么、在等什么、任务清单做到哪\n  ccdt tell <会话> "…"   追加指示：运行中就加进正在进行的这一轮\n  ccdt wait <会话>       等到这一轮结束，或 Claude 等人批准、回答\n  ccdt approve|deny <会话>  批准或拒绝 Claude 等待的请求，再等到它下次停下；ccdt answer <会话> "答案" 回答提问\n  ccdt logs <会话>       最近的对话和工具调用\n  ccdt stop <会话>       停止正在进行的这一轮\n  ccdt mute|unmute <会话>  免打扰：各窗口不提醒、插件不推送这个会话；unmute 恢复\n  ccdt acp               作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n\n选项：\n  -s                     先选服务端，再做后面的事，如 ccdt -s -r\n  --server <名称>        直接指定服务端：图形客户端里的连接名、主机名或地址，写出能区分的一段即可\n不指定时连接上一次连接的服务端。\n\n用法和本地的 claude 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。';
-      agents: 'ccdt 供程序和其他 agent 使用：把任务交给服务端上的 Claude Code，跟进到它完成。\n会话和图形客户端里的是同一个：窗口里能看到它在做什么，也能插话、批准。\n\n派发（写法同 claude -p）：\n  ccdt -p "任务" [选项]\n    默认在当前目录的项目里新建会话；-c 接这个项目最近的会话；-r <会话> 接指定会话\n    --bg                    发出后立即返回会话 ID，不等结果\n    --output-format text|json|stream-json   默认 text：只输出 Claude 最后的回复；\n                            stream-json 逐行输出文字、思考、工具调用与结果、状态\n    --permission-mode auto|default|plan|acceptEdits|bypassPermissions\n    --model <模型>  --effort low|medium|high|xhigh|max  --title <标题>\n    --timeout <秒>          最多等这么久；到时仍在运行就返回（退出码 6）\n  任务也可以从标准输入传入：echo "任务" | ccdt -p\n\n跟进（<会话> 写会话 ID，可只写开头几位）：\n  ccdt status <会话> [--json]     在做什么、在等什么、任务清单做到哪\n  ccdt wait <会话> [--timeout 秒] [--output-format …]   等到这一轮结束或需要人处理\n  ccdt tell <会话> "补充"          追加指示；Claude 正在做时加进这一轮，用来中途纠偏\n  ccdt approve <会话> [--mode auto|acceptEdits|default]   批准请求；--mode 只用于计划\n  ccdt deny <会话> ["意见"]        拒绝；对计划，意见是让它怎么改\n  ccdt answer <会话> "答案1" ["答案2" …]   按顺序回答 Claude 的提问；多选用逗号隔开\n  ccdt logs <会话> [--last N] [--json]   最近 N 条（默认 20）对话和工具调用\n  ccdt stop <会话>                停止这一轮\n  ccdt mute|unmute <会话>         免打扰或恢复：派发的会话不想打扰人时用\n  ccdt sessions [--all] --json    列出会话\n\nACP：会说 Agent Client Protocol 的编辑器和 agent（Zed、JetBrains、acpx 等）把 ccdt acp 配成 agent 命令即可，\n会话就在启动它的目录对应的项目里。\n\n退出码：0 完成（或 --bg 已发出）；2 在等批准或回答；3 失败；4 已停止；5 连不上或未登录；\n6 到 --timeout 时仍在运行；1 其他错误。结果在标准输出，说明和下一步该怎么做在标准错误。\n\njson 结果：{"session_id","state","result","is_error","approval"?}。state 为 completed、background（这一轮\n结束，后台任务还在运行，完成后 Claude 会自动接着做）、awaiting_approval、awaiting_answer、failed、cancelled\n或 running。approval 说明在等什么：{"kind":"tool","tool","input","reason"?}、{"kind":"plan","plan"}\n或 {"kind":"question","questions":[{"question","options","multiSelect"}]}。\n\n审批：Claude 请求批准或提问时，ccdt -p 和 ccdt wait 停下来，交给调用方用 approve、deny、answer 处理。\n这三个命令回复后像 ccdt -p 一样接着等、输出结果、退出码相同，等待期间提供这台电脑的执行通道；\n加 --bg 只回复不等（之后命令要在这台电脑上运行时，需图形客户端或 ccdt online 开着）。\n图形客户端里同时也能处理，谁先回答算谁的。要少被问，派发时带 --permission-mode。\n\n用法提示：\n- 任务长时，把 ccdt -p 放进你自己的后台任务里跑，它结束时你就会得知；或用 --bg 发出，之后 ccdt wait。\n- Claude 在哪台电脑上执行命令：会话所在的那台，新建的会话就是运行 ccdt 的这台。\n  ccdt -p 等待期间自己提供这台电脑的执行通道；用 --bg 发出后，要有图形客户端或 ccdt online 开着。';
+      main: 'ccdt：在自己的终端里使用 CC Desk Tunnel 服务端上的原版 Claude Code，与图形客户端共用会话。\n\n用法：\n  ccdt                   接着当前目录这个项目最近的会话；没有就新建\n  ccdt -r                从当前项目的会话里选一个打开（加 --all 从全部会话里选）\n  ccdt new [标题]        在当前目录新建会话\n  ccdt sessions [--all]  列出当前项目的会话；--all 列出全部；--json 输出 JSON\n  ccdt online            不开终端，让这台电脑保持在线，Claude 可以在这里执行命令；\n                         断线自动重连，Ctrl+C 结束。无图形界面的服务器上可放到后台运行\n  ccdt forward           端口转发：列出；add <端口> <地址> [名称] 添加，remove 删除，on|off 开关；\n                         添加和打开须在终端里确认\n  ccdt mcp               本机 MCP：list 列出，get 查看，add|add-json 添加，remove 删除，enable|disable 开关；\n                         写法同 claude mcp，修改后即时生效\n  ccdt usage             订阅额度与调用统计\n  ccdt config            查看和修改设置：在终端里用方向键逐项选择\n  ccdt config 名称 [值]  查看或修改一项，供脚本使用；值写 default 恢复默认\n  ccdt server            已登录的服务端：选一个作为默认连接的，或登录新的\n  ccdt login [wss 地址]  登录服务端；不写地址时从图形客户端保存的里选。--fingerprint 证书指纹，\n                         --token-stdin 从标准输入读凭据，--no-save 不保存\n  ccdt logout            退出一个服务端（登录了几个时先选），其他的不受影响\n  ccdt open <会话 ID>    按 ID 打开（ID 可只写开头几位），供脚本使用\n  ccdt upgrade [--yes]   升级服务端（升级前会问；--yes 不问），再把 ccdt 换成与服务端相同的版本；\n                         有会话正在运行时会说明，可以选择强行升级（--force 不问）\n  ccdt upgrade --check   只检查有没有新版本\n  ccdt --version         版本，须与服务端相同\n\n供程序和其他 agent 使用（写法同 claude -p；详见 ccdt help agents）：\n  ccdt -p "任务"         在当前目录的项目里新建会话、发出任务，这一轮结束后输出 Claude 的回复\n                         -c 接最近的会话，-r <会话> 接指定的会话，--bg 发出后立即返回\n  ccdt status <会话>     在做什么、在等什么、任务清单做到哪\n  ccdt tell <会话> "…"   追加指示：运行中就加进正在进行的这一轮\n  ccdt wait <会话>       等到这一轮结束，或 Claude 等人批准、回答\n  ccdt approve|deny <会话>  批准或拒绝 Claude 等待的请求，再等到它下次停下；ccdt answer <会话> "答案" 回答提问\n  ccdt logs <会话>       最近的对话和工具调用\n  ccdt stop <会话>       停止正在进行的这一轮\n  ccdt mute|unmute <会话>  免打扰：各窗口不提醒、插件不推送这个会话；unmute 恢复\n  ccdt acp               作为 ACP（Agent Client Protocol）agent 运行，供 Zed、JetBrains、acpx 等接入\n\n选项：\n  -s                     先选服务端，再做后面的事，如 ccdt -s -r\n  --server <名称>        直接指定服务端：图形客户端里的连接名、主机名或地址，写出能区分的一段即可\n不指定时连接上一次连接的服务端。\n\n用法和本地的 claude 一样：窗口开着它就一直运行，断网会自动接回；退出 Claude Code 或关掉窗口就结束。';
+      agents: 'ccdt 供程序和其他 agent 使用：把任务交给服务端上的 Claude Code，跟进到它完成。\n会话和图形客户端里的是同一个：窗口里能看到它在做什么，也能插话、批准。\n\n派发（写法同 claude -p）：\n  ccdt -p "任务" [选项]\n    默认在当前目录的项目里新建会话；-c 接这个项目最近的会话；-r <会话> 接指定会话\n    --bg                    发出后立即返回会话 ID，不等结果\n    --output-format text|json|stream-json   默认 text：只输出 Claude 最后的回复；\n                            stream-json 逐行输出文字、思考、工具调用与结果、状态\n    --permission-mode auto|default|plan|acceptEdits|bypassPermissions\n    --model <模型>  --effort low|medium|high|xhigh|max  --title <标题>\n    --timeout <秒>          最多等这么久；到时仍在运行就返回（退出码 6）\n  任务也可以从标准输入传入：echo "任务" | ccdt -p\n\n跟进（<会话> 写会话 ID，可只写开头几位）：\n  ccdt status <会话> [--json]     在做什么、在等什么、任务清单做到哪\n  ccdt wait <会话> [--timeout 秒] [--output-format …]   等到这一轮结束或需要人处理\n  ccdt tell <会话> "补充"          追加指示；Claude 正在做时加进这一轮，用来中途纠偏\n  ccdt approve <会话> [--mode auto|acceptEdits|default]   批准请求；--mode 只用于计划\n  ccdt deny <会话> ["意见"]        拒绝；对计划，意见是让它怎么改\n  ccdt answer <会话> "答案1" ["答案2" …]   按顺序回答 Claude 的提问；多选用逗号隔开\n  ccdt logs <会话> [--last N] [--json]   最近 N 条（默认 20）对话和工具调用\n  ccdt stop <会话>                停止这一轮\n  ccdt mute|unmute <会话>         免打扰或恢复：派发的会话不想打扰人时用\n  ccdt sessions [--all] --json    列出会话\n\n本机 MCP（写法同 claude mcp，非交互即可执行，改完即时生效）：\n  ccdt mcp list [--json] [--server <名称>]        列出这台电脑配置的 MCP（密钥已打码）\n  ccdt mcp get <名称> [--json] [--server <名称>]  查看一项配置（密钥已打码）\n  ccdt mcp add [选项] <名称> <命令|URL> [-- 参数…]  添加：-t stdio|http|sse、-e KEY=VAL、-H "K: V"、--cwd、--server、--all-services\n  ccdt mcp add-json [--server <名称>|--all-services] <名称> <JSON|->  用 JSON 添加（- 表示从标准输入读）\n  ccdt mcp remove <名称>                          删除\n  ccdt mcp enable|disable [--server <名称>|--all-services] <名称>     开关\n  新加的默认只给当前服务端用，enable/disable 默认只改当前服务端；--server 指定服务端，--all-services 给所有服务端。\n\nACP：会说 Agent Client Protocol 的编辑器和 agent（Zed、JetBrains、acpx 等）把 ccdt acp 配成 agent 命令即可，\n会话就在启动它的目录对应的项目里。\n\n退出码：0 完成（或 --bg 已发出）；2 在等批准或回答；3 失败；4 已停止；5 连不上或未登录；\n6 到 --timeout 时仍在运行；1 其他错误。结果在标准输出，说明和下一步该怎么做在标准错误。\n\njson 结果：{"session_id","state","result","is_error","approval"?}。state 为 completed、background（这一轮\n结束，后台任务还在运行，完成后 Claude 会自动接着做）、awaiting_approval、awaiting_answer、failed、cancelled\n或 running。approval 说明在等什么：{"kind":"tool","tool","input","reason"?}、{"kind":"plan","plan"}\n或 {"kind":"question","questions":[{"question","options","multiSelect"}]}。\n\n审批：Claude 请求批准或提问时，ccdt -p 和 ccdt wait 停下来，交给调用方用 approve、deny、answer 处理。\n这三个命令回复后像 ccdt -p 一样接着等、输出结果、退出码相同，等待期间提供这台电脑的执行通道；\n加 --bg 只回复不等（之后命令要在这台电脑上运行时，需图形客户端或 ccdt online 开着）。\n图形客户端里同时也能处理，谁先回答算谁的。要少被问，派发时带 --permission-mode。\n\n用法提示：\n- 任务长时，把 ccdt -p 放进你自己的后台任务里跑，它结束时你就会得知；或用 --bg 发出，之后 ccdt wait。\n- Claude 在哪台电脑上执行命令：会话所在的那台，新建的会话就是运行 ccdt 的这台。\n  ccdt -p 等待期间自己提供这台电脑的执行通道；用 --bg 发出后，要有图形客户端或 ccdt online 开着。\n- 从服务端发到这台电脑的命令里，ccdt 默认用那个服务端（不改用户的默认服务端）；没有登录那个服务端时会报错，用 --server 指定。';
     };
     cancelled: '已取消。';
     unknownCommand: '没有这个命令：{{command}}';
@@ -231,6 +231,52 @@ export type Resources = {
       removed: '已删除 {{name}}。';
       onQuestion: '打开端口转发？服务器上的程序将能经已添加的端口访问对应地址。';
       turnOn: '打开';
+    };
+    mcp: {
+      usage: '用法：ccdt mcp [list] [--json] [--server <名称>]\n      ccdt mcp get <名称> [--json] [--server <名称>]\n      ccdt mcp add [-t stdio|http|sse] [-e KEY=VALUE]... [-H "Name: Value"]... [--cwd <目录>] [--server <名称>|--all-services] <名称> <命令|URL> [-- 参数…]\n      ccdt mcp add-json [--server <名称>|--all-services] <名称> <JSON|->\n      ccdt mcp remove <名称>\n      ccdt mcp enable|disable [--server <名称>|--all-services] <名称>\n新加的只给当前服务端用；enable、disable 只改当前服务端。--server 指定服务端；--all-services 对所有服务端。';
+      none: '尚未配置本机 MCP 服务。运行 ccdt mcp add 添加。';
+      disabled: '已停用';
+      enabledState: '已启用';
+      added: '已添加 {{name}}。{{scope}}运行中的桌面客户端或 ccdt online 会立即生效。';
+      updated: '已更新 {{name}}。{{scope}}运行中的桌面客户端或 ccdt online 会立即生效。';
+      removed: '已删除 {{name}}。';
+      enabled: '已启用 {{name}}。';
+      disabledDone: '已停用 {{name}}。';
+      enabledHere: '已在 {{service}} 启用 {{name}}。';
+      disabledHere: '已在 {{service}} 停用 {{name}}。';
+      scopeAll: '所有服务端都可用。';
+      scopeHere: '只给 {{service}} 用。';
+      scopeHereAndOthers_other: '{{service}} 和另外 {{count}} 个服务端可用。';
+      scopeElsewhere: '当前服务端不可用。';
+      unknown: '没有名为 {{name}} 的 MCP 服务。运行 ccdt mcp list 查看已有服务。';
+      fieldType: '类型';
+      fieldStatus: '状态';
+      fieldCommand: '命令';
+      fieldCwd: '工作目录';
+      fieldEnv: '环境变量';
+      fieldUrl: '地址';
+      fieldHeaders: '请求头';
+      fieldFile: '配置文件';
+      fieldError: '错误';
+      fieldClaudeName: '在 Claude 里';
+      fieldServices: '服务端';
+      noServices: '无';
+      invalidName: '服务名 {{name}} 无效：只能用 ASCII 字母、数字、- 和单个 _，以字母或数字开头，最长 48 个字符且不能含 __。';
+      unsupportedTransport: '不支持传输类型 {{transport}}：请使用 stdio、http 或 sse。';
+      tooMany: '这台电脑最多配置 {{limit}} 个 MCP 服务。';
+      invalidJson: 'JSON 格式无效，请传入合法的 MCP 服务配置对象。';
+      invalidConfig: 'MCP 配置无效：{{detail}}';
+      unknownOption: '未知选项 {{option}}。命令本身的参数请放在 -- 之后。';
+      missingValue: '选项 {{option}} 缺少值。';
+      badEnv: '环境变量格式应为 KEY=VALUE：{{value}}';
+      badHeader: '请求头格式应为 "Name: Value"：{{value}}';
+      headerOnlyHttp: '--header 只能用于 http 或 sse 类型的 MCP 服务。';
+      stdioOnlyOption: '{{option}} 只能用于 stdio 类型的 MCP 服务。';
+      extraArgs: '多余参数：{{arg}}';
+      missingTarget: '请提供名称和命令或 URL。';
+      missingName: '请提供 MCP 服务名称。';
+      missingJson: '请提供名称和 JSON 配置（或用 - 从标准输入读取）。';
+      serverAndAll: '--server 和 --all-services 不能同时使用。';
     };
     picker: {
       hint: '↑↓ 选择 · Enter 打开 · Esc 取消';
@@ -300,6 +346,7 @@ export type Resources = {
       chosen: '之后默认连接 {{name}}。';
       noneAtAll: '没有登录任何服务端。';
       loggedOut: '已退出 {{name}}。';
+      callerNotSignedIn: 'ccdt 没有登录 {{caller}}：用 --server 指定要用的服务端。';
     };
     login: {
       pick: '登录哪个服务端：';
@@ -810,6 +857,25 @@ export type Resources = {
       portUsed: '服务器端口 {{port}} 已有转发。';
       tooMany: '每个服务端最多 {{count}} 条转发。';
     };
+    mcp: {
+      invalidName: '名称仅限字母、数字、_ 或 -，以字母或数字开头，不含 __，最多 {{max}} 字符。';
+      tooMany: '最多配置 {{count}} 个 MCP。';
+      unsupportedTransport: '暂不支持传输类型 {{transport}}（支持 stdio、http、sse）。';
+      invalidJson: 'JSON 格式无效。';
+      noServers: 'JSON 中没有可用的 MCP 配置。';
+      invalidUrl: '请填写有效的 http(s) 地址。';
+      commandRequired: '请填写命令。';
+      invalidHeader: '请求头格式有误，每行一条“名称: 值”。';
+      invalidEnv: '环境变量格式有误，每行一条 KEY=VALUE。';
+      jsonNeedName: '单条定义请填名称，或改用 { "mcpServers": … }。';
+      invalidConfig: 'MCP 配置无效，请检查字段。';
+      commandNotFound: '找不到命令：{{command}}';
+      cwdNotFound: '工作目录不存在：{{cwd}}';
+      exitedWithCode: '进程启动后立即退出（退出码 {{code}}）';
+      exitedEarly: '进程启动后立即退出';
+      connectTimeout: '启动超时，未完成 MCP 初始化';
+      disconnected: '连接已断开';
+    };
     connect: {
       lines: '{{what}}\n{{check}}';
       via: '\n本次连接经系统代理 {{proxy}} 发出，请一并确认代理可用。';
@@ -1236,6 +1302,7 @@ export type Resources = {
         phone: '推送到手机';
         muted: '会话乙 · 免打扰';
         nothing: '都不提醒';
+        deviceQuietTo: '仅记列表，仍推手机';
         viewed: '正在看的会话';
         seen: '不重复提醒';
       };
@@ -1245,6 +1312,13 @@ export type Resources = {
         channel: '加密通道';
         reaches: '这台电脑能到达的地址';
         session: '调试注册页';
+      };
+      mcp: {
+        server: '服务器';
+        session: '这个电脑上的会话';
+        auto: '自动接入所在电脑的 MCP';
+        channel: '加密通道';
+        hosted: '客户端直接托管，无需端口转发';
       };
     };
     articles: {
@@ -1597,21 +1671,109 @@ export type Resources = {
             text: 'Claude 本就能在这台电脑上执行命令。弹窗确认让每条转发由你决定、看得见，用不着的转发及时删掉。';
           };
           mcp: '接入电脑上的 MCP 服务';
-          p4: '电脑上以 HTTP 方式运行的 MCP 服务，转发它的端口，再在服务器上加给 Claude Code，新开的会话就能用它的工具。`--scope user` 让所有会话都能用。';
-          code2: {
-            label: '在服务器上添加（例：已转发 8931 端口）';
-            text: 'claude mcp add --scope user --transport http mytools http://127.0.0.1:8931/mcp';
+          p4: '接电脑上的 MCP 服务不需要自己配端口转发，请直接使用[电脑上的 MCP](#mcp)（支持 stdio、Streamable HTTP 和 SSE，改完即时生效）。';
+        };
+      };
+      mcp: {
+        title: '电脑上的 MCP';
+        lead: 'Claude Code 运行在服务端：服务端连得到的 MCP 一直可以直接配在服务器上用；只在你电脑上或内网里的 MCP，交给那台电脑接过来。';
+        words: 'MCP 本机 本地 工具 stdio Streamable HTTP SSE JSON Playwright 浏览器 Figma 数据库 ccdt mcp mcp.json 端口转发 安全软件 服务端 服务器 云端 公网';
+        blocks: {
+          where: '两种放法';
+          table1: {
+            head: readonly ['放哪边', '放什么'];
+            rows: readonly [
+              readonly [
+                '**服务器上**（`claude mcp add`）',
+                '服务端直接连得到的：公网 MCP 服务、装在服务器上的程序。电脑关机时后台会话也能用。',
+              ],
+              readonly [
+                '**电脑上**（本篇）',
+                '只有你的电脑连得到的：本机程序（浏览器、设计工具）、内网服务、依赖本机密钥的工具。会话在哪台电脑，就接入哪台的。',
+              ],
+            ];
           };
-          prompts2: {
+          p0: '没有这项时，Claude 只能经 ssh 在电脑上跑命令间接用这类工具；接成 MCP 后，它们就是 Claude 自己的工具，审批、图片、进度都和平常一样。';
+          p1: '桌面客户端或 [ccdt online](#always-online) 会在电脑里直接托管你配置的 MCP，经已有的加密通道接给服务端上的 Claude；同一台电脑上的多个桌面窗口与 `ccdt` 自动共用同一套 MCP 进程，不会重复启动。聊天会话和 [ccdt](#ccdt) 终端都能直接用，不改服务器上的全局 Claude Code 配置。';
+          add: '在设置里添加';
+          steps1: readonly [
+            {
+              title: '打开设置里的 MCP';
+              text: '桌面客户端打开“MCP（这台电脑）”；网页或手机打开只读的“各电脑 MCP”。';
+              action: '打开 MCP 设置';
+            },
+            {
+              title: '添加服务';
+              text: '按手头的配置选“粘贴 JSON”、“stdio”、“Streamable HTTP”或“SSE”（见下方[添加时选哪种](#mcp#kinds)）。环境变量和请求头支持用 `${名字}` 引用这台电脑上的环境变量，密钥只留在本机。';
+            },
+            {
+              title: '即时生效';
+              text: '保存后立即启动，列表里显示“已连接”和工具数；正在进行的聊天会话也随即接上，无需重启。';
+            },
+          ];
+          kinds: '添加时选哪种';
+          table2: {
+            head: readonly ['方式', '什么时候用与示例'];
+            rows: readonly [
+              readonly [
+                '**粘贴 JSON**（默认）',
+                'MCP 文档通常直接给一段 `mcpServers` 配置，原样粘贴即可（也支持单条定义，另填名称），见下方示例。',
+              ],
+              readonly [
+                '**stdio**',
+                '由这台电脑启动的程序，文档里通常写作 `npx …`、`uvx …` 或可执行文件路径；启动命令整行填写，例如 `npx -y @playwright/mcp@latest`。',
+              ],
+              readonly [
+                '**Streamable HTTP**',
+                '已经在运行的 MCP 服务的地址，本机或网上的都行，现在大多数远程 MCP 用这种；例如地址填 `http://127.0.0.1:3845/mcp`，需要密钥时在请求头写 `Authorization: Bearer ${TOKEN}`（`${名字}` 会换成这台电脑上的环境变量）。',
+              ],
+              readonly [
+                '**SSE**',
+                '较早的写法，只有服务方说明明确写 SSE 时才选；例如 `http://127.0.0.1:3845/sse`。',
+              ],
+            ];
+          };
+          code2: {
+            label: '粘贴 JSON 示例';
+            text: '{\n  "mcpServers": {\n    "playwright": {\n      "command": "npx",\n      "args": ["-y", "@playwright/mcp@latest"]\n    }\n  }\n}';
+          };
+          claude: '直接让 Claude 代加';
+          p2: '不用自己动手，可以直接跟 Claude 说，它会在会话所在的电脑上运行 `ccdt mcp add` 帮你配好，改完立刻生效。';
+          prompts1: {
             items: readonly [
               {
-                text: '我电脑上 8931 端口有个 MCP 服务，地址是 /mcp，帮我转发到服务器，再加到 Claude Code 里';
+                text: '帮我在这台电脑上加一个 Playwright MCP，方便你操作本地浏览器';
+              },
+              {
+                text: '我电脑的 3845 端口跑着 Figma MCP（http://127.0.0.1:3845/mcp），帮我接进来';
               },
             ];
           };
-          note2: {
-            title: '预告：专门的 MCP 支持';
-            text: '现在只能接 HTTP 方式的 MCP 服务，用命令启动的（stdio）还不行。之后的版本会在客户端里直接管理电脑上的 MCP 服务，不用自己转发和添加。';
+          ccdt: '在终端里管理';
+          code1: {
+            label: '命令与 URL 示例';
+            text: 'ccdt mcp add playwright -- npx -y @playwright/mcp@latest\nccdt mcp add -t http figma http://127.0.0.1:3845/mcp\nccdt mcp list';
+          };
+          p3: '写法同 `claude mcp`：`add-json` 用 JSON 添加，`enable` / `disable` 开关，`remove` 删除，`get` 查看（密钥自动打码）。无界面机器配合 [ccdt online](#always-online) 同样可用。';
+          servers: '连着几个服务端时';
+          p4: '配置一台电脑一份，每项分别记着给哪些服务端用：';
+          list2: readonly [
+            '**新加的只给当前服务端**：在哪个服务端的窗口里加，就只给那个服务端；让 Claude 代加的，只给它所在的服务端。',
+            '**开关管当前服务端**：设置页每项的开关只开关当前窗口的服务端；条目下注明“所有服务端”或“另有 N 个服务端”。',
+            '**早先加的给所有服务端**：在某个服务端关掉后，其他服务端照常可用。',
+            '**终端里**：`ccdt mcp add`、`add-json`、`enable`、`disable` 默认只作用于当前服务端，加 `--server <名称>` 可指定服务端（`list`、`get` 也按它显示开关状态），加 `--all-services` 则作用于所有服务端。',
+          ];
+          status: '状态与排错';
+          list1: readonly [
+            '**只在电脑在线时可用**：MCP 跑在会话所在的那台电脑上；电脑离线时工具不可用，连回来后自动恢复。',
+            '**终端会话沿用打开时的 MCP**：[ccdt](#ccdt) 终端里新加的 MCP 要下次打开才接上；聊天会话随时接上。',
+            '**连不上时看通知和设置页**：这台电脑上的 MCP 启动或运行失败时，桌面端会发出通知，点开即可跳到设置页查看具体原因；会话里也会有一条简短提醒。',
+            '**网页和手机只读查看**：在浏览器或手机的“各电脑 MCP”可看各台在线电脑的 MCP 状态；增删请在对应电脑的桌面客户端、终端 `ccdt mcp` 或让 Claude 代劳。',
+            '**安全软件**：客户端和 `ccdt` 直接托管上游进程，不在电脑上开监听端口。若安全软件拦截了某个 MCP 命令，查看保护历史记录；公司电脑先问 IT。',
+          ];
+          note1: {
+            title: '和端口转发的区别';
+            text: '接本地 MCP **不需要**配[端口转发](#forwards)，也不依赖端口转发开关，直接在这里添加即可。只有需要让服务器上的其他程序（如 `curl`、数据库客户端）访问本机端口时，才用[端口转发](#forwards)。';
           };
         };
       };
@@ -2265,7 +2427,7 @@ export type Resources = {
       background: {
         title: '后台、通知与断线';
         lead: '关掉窗口不会断开；任务完成或要你处理时会通知你，也能推送到手机。';
-        words: '托盘 后台 通知 断线 重连 睡眠 多个服务端 窗口 推送 手机 免打扰 静音';
+        words: '托盘 后台 通知 断线 重连 睡眠 多个服务端 窗口 推送 手机 免打扰 静音 电脑 不提醒';
         blocks: {
           list1: readonly [
             '**关窗口只是收到托盘**：连接和任务照常进行，托盘图标右键“退出”才断开。连接期间电脑不会自动睡眠。',
@@ -2282,9 +2444,15 @@ export type Resources = {
             '**侧栏标出**：免打扰的会话名字旁有个划掉的铃铛；“设置 → 通知”里列出全部，可以一键取消。',
             '**ccdt 也能设**：`ccdt mute <会话>`、`ccdt unmute <会话>`，派发出去的会话不想打扰人时用。',
           ];
+          'quiet-devices': '按电脑不提醒';
+          list3: readonly [
+            '**不想被某台电脑打扰**：在侧栏“其他设备”里右键它的名字，或在它的会话菜单里，或在[设置 → 通知](settings:notifications)关掉它的开关。这里不弹提醒，也不计入未读，通知列表里仍有记录。',
+            '**和会话免打扰不同**：这项只保存在当前客户端（桌面端各窗口共用，浏览器独立），只影响这里的提醒；别的客户端照常，服务端的手机推送插件也不受影响。点侧栏电脑名旁划掉的铃铛即可恢复。',
+          ];
         };
         news: {
           mute: '会话可设免打扰，审批和完成可推送到手机';
+          'quiet-devices': '某台电脑的会话可以在这里不弹提醒、不计未读';
         };
       };
       upgrade: {
@@ -2549,6 +2717,7 @@ export type Resources = {
       question: 'Claude 有问题要问你';
       approval: '等待审批';
       taskFailed: '任务失败';
+      mcpFailed: 'MCP「{{name}}」连接失败';
       failedBody: '{{title}}：{{error}}';
       disconnected: '连接中断';
       scheduleNotSent: '定时任务未发出';
@@ -2600,6 +2769,12 @@ export type Resources = {
     localProjects: '本机项目共用。';
     refreshCatalog: '刷新全部会话';
     noSessionsForService: '此服务暂无会话';
+    deviceActions: '电脑操作 · {{name}}';
+    quietThisDevice: '这里不提醒';
+    unquietThisDevice: '恢复这里提醒';
+    deviceQuiet: '这里不提醒“{{name}}”的会话，点击恢复';
+    quietDevice: '这里不提醒“{{name}}”的会话';
+    unquietDevice: '恢复提醒“{{name}}”的会话';
   };
   schedules: {
     file: {
@@ -2855,6 +3030,7 @@ export type Resources = {
       lostConfig: '它自己的配置（~/.claude.json）的改动';
       terminalCommand: '在终端里执行了 {{command}}';
       terminalCommandOutput: '在终端里执行了 {{command}}：{{output}}';
+      mcpFailed: '会话所在电脑的 MCP 没连上：{{names, series}}。';
     };
     update: {
       untracked: '此服务未启用版本跟踪。';
@@ -3710,9 +3886,17 @@ export type Resources = {
         name: '端口转发';
         words: '转发 端口 隧道 本机服务 开发服务器 数据库 SSH Claude 访问 回环';
       };
+      mcp: {
+        name: 'MCP（这台电脑）';
+        words: 'MCP 工具 stdio Streamable HTTP SSE 本地 Playwright 浏览器 服务器 ccdt';
+      };
+      mcpBrowser: {
+        name: '各电脑 MCP';
+        words: 'MCP 工具 各台电脑 状态 本地 只读 ccdt';
+      };
       notifications: {
         name: '通知';
-        words: '提醒 完成 失败 审批 提问 定时任务 连接 提示音 免打扰 推送 插件 手机';
+        words: '提醒 完成 失败 审批 提问 定时任务 连接 提示音 免打扰 推送 插件 手机 电脑 设备 不提醒';
       };
       shortcuts: {
         name: '快捷键';
@@ -3807,6 +3991,60 @@ export type Resources = {
         accept: '同意';
       };
     };
+    mcp: {
+      scope: '保存在这台电脑，桌面客户端与 ccdt 共用。新加的只给这个服务端用。';
+      intro: '改动立即生效。也可以用 ccdt mcp 管理，或让 Claude 代为添加。';
+      list: '已配置的 MCP';
+      empty: '还没有配置 MCP。';
+      configFile: '配置文件';
+      envKeys: '环境变量：{{keys}}';
+      headerKeys: '请求头：{{keys}}';
+      inClaude: '在 Claude 里：{{name}}';
+      allServices: '所有服务端';
+      otherServices_other: '另有 {{count}} 个服务端';
+      state: {
+        ready: '已连接';
+        readyTools_other: '已连接 · {{count}} 个工具';
+        connecting: '连接中';
+        idle: '未启动';
+        error: '连接失败';
+        disabled: '已停用';
+      };
+      toggle: '在这个服务端启用 {{name}}';
+      remove: '删除 {{name}}';
+      add: '添加 MCP';
+      addConfirm: '添加';
+      mode: {
+        label: '添加方式';
+        json: '粘贴 JSON';
+      };
+      name: '名称';
+      command: '启动命令';
+      moreOptions: '更多选项';
+      cwd: '工作目录（可选）';
+      env: '环境变量（可选）';
+      envDetail: '每行一条 KEY=VALUE；${名字} 会换成这台电脑上的环境变量。';
+      url: '地址';
+      headers: '请求头（可选）';
+      headersPlaceholder: '名称: 值';
+      headersDetail: '每行一条 名称: 值；${名字} 会换成这台电脑上的环境变量。';
+      json: 'JSON 配置';
+      jsonDetail: '{ "mcpServers": … } 或单条定义。';
+      jsonName: '名称（仅粘贴单条定义时填写）';
+      jsonPreview: '将添加或更新';
+      jsonSkipped: '已跳过';
+      skip: {
+        INVALID_NAME: '名称无效';
+        UNSUPPORTED_TRANSPORT: '不支持的传输类型';
+        INVALID_CONFIG: '配置无效';
+      };
+      badEnvLine: '环境变量第 {{line}} 行格式有误，请按 KEY=VALUE 填写。';
+      badHeaderLine: '请求头第 {{line}} 行格式有误，请按“名称: 值”填写。';
+      readonlyScope: '各在线电脑上报的本地 MCP（只读）。';
+      readonlyIntro: '在对应电脑的桌面客户端或用 ccdt mcp 管理，也可以让 Claude 代为添加。';
+      noComputers: '当前没有在线的电脑。';
+      deviceEmpty: '未配置 MCP。';
+    };
     notify: {
       done: {
         title: '任务完成';
@@ -3839,6 +4077,13 @@ export type Resources = {
       sound: '提示音';
       soundDetail: '弹出系统通知时播放系统的通知声音';
       which: '提醒哪些事';
+      devices: {
+        heading: '提醒哪些电脑';
+        intro: '只影响这里：关掉后不弹提醒也不计未读，列表仍留记录。与会话免打扰不同，手机推送插件不受影响。';
+        thisComputer: '{{name}}（这台电脑）';
+        switch: '这里提醒 {{name}}';
+        none: '还没有已知电脑。';
+      };
       testTitle: '测试通知';
       testBody: '通知工作正常。';
       test: '发送一条测试通知';
@@ -4364,6 +4609,50 @@ export type Messages = {
   'cli:forward.removed': { name: Value };
   'cli:forward.onQuestion': Record<string, never>;
   'cli:forward.turnOn': Record<string, never>;
+  'cli:mcp.usage': Record<string, never>;
+  'cli:mcp.none': Record<string, never>;
+  'cli:mcp.disabled': Record<string, never>;
+  'cli:mcp.enabledState': Record<string, never>;
+  'cli:mcp.added': { name: Value; scope: Value };
+  'cli:mcp.updated': { name: Value; scope: Value };
+  'cli:mcp.removed': { name: Value };
+  'cli:mcp.enabled': { name: Value };
+  'cli:mcp.disabledDone': { name: Value };
+  'cli:mcp.enabledHere': { service: Value; name: Value };
+  'cli:mcp.disabledHere': { service: Value; name: Value };
+  'cli:mcp.scopeAll': Record<string, never>;
+  'cli:mcp.scopeHere': { service: Value };
+  'cli:mcp.scopeHereAndOthers': { count: number; service: Value };
+  'cli:mcp.scopeElsewhere': Record<string, never>;
+  'cli:mcp.unknown': { name: Value };
+  'cli:mcp.fieldType': Record<string, never>;
+  'cli:mcp.fieldStatus': Record<string, never>;
+  'cli:mcp.fieldCommand': Record<string, never>;
+  'cli:mcp.fieldCwd': Record<string, never>;
+  'cli:mcp.fieldEnv': Record<string, never>;
+  'cli:mcp.fieldUrl': Record<string, never>;
+  'cli:mcp.fieldHeaders': Record<string, never>;
+  'cli:mcp.fieldFile': Record<string, never>;
+  'cli:mcp.fieldError': Record<string, never>;
+  'cli:mcp.fieldClaudeName': Record<string, never>;
+  'cli:mcp.fieldServices': Record<string, never>;
+  'cli:mcp.noServices': Record<string, never>;
+  'cli:mcp.invalidName': { name: Value };
+  'cli:mcp.unsupportedTransport': { transport: Value };
+  'cli:mcp.tooMany': { limit: Value };
+  'cli:mcp.invalidJson': Record<string, never>;
+  'cli:mcp.invalidConfig': { detail: Value };
+  'cli:mcp.unknownOption': { option: Value };
+  'cli:mcp.missingValue': { option: Value };
+  'cli:mcp.badEnv': { value: Value };
+  'cli:mcp.badHeader': { value: Value };
+  'cli:mcp.headerOnlyHttp': Record<string, never>;
+  'cli:mcp.stdioOnlyOption': { option: Value };
+  'cli:mcp.extraArgs': { arg: Value };
+  'cli:mcp.missingTarget': Record<string, never>;
+  'cli:mcp.missingName': Record<string, never>;
+  'cli:mcp.missingJson': Record<string, never>;
+  'cli:mcp.serverAndAll': Record<string, never>;
   'cli:picker.hint': Record<string, never>;
   'cli:picker.notTty': Record<string, never>;
   'cli:upgrade.noPackage': { system: Value };
@@ -4419,6 +4708,7 @@ export type Messages = {
   'cli:server.chosen': { name: Value };
   'cli:server.noneAtAll': Record<string, never>;
   'cli:server.loggedOut': { name: Value };
+  'cli:server.callerNotSignedIn': { caller: Value };
   'cli:login.pick': Record<string, never>;
   'cli:login.signedIn': Record<string, never>;
   'cli:login.other': Record<string, never>;
@@ -4816,6 +5106,23 @@ export type Messages = {
   'desktop:forward.invalid': Record<string, never>;
   'desktop:forward.portUsed': { port: Value };
   'desktop:forward.tooMany': { count: Value };
+  'desktop:mcp.invalidName': { max: Value };
+  'desktop:mcp.tooMany': { count: Value };
+  'desktop:mcp.unsupportedTransport': { transport: Value };
+  'desktop:mcp.invalidJson': Record<string, never>;
+  'desktop:mcp.noServers': Record<string, never>;
+  'desktop:mcp.invalidUrl': Record<string, never>;
+  'desktop:mcp.commandRequired': Record<string, never>;
+  'desktop:mcp.invalidHeader': Record<string, never>;
+  'desktop:mcp.invalidEnv': Record<string, never>;
+  'desktop:mcp.jsonNeedName': Record<string, never>;
+  'desktop:mcp.invalidConfig': Record<string, never>;
+  'desktop:mcp.commandNotFound': { command: Value };
+  'desktop:mcp.cwdNotFound': { cwd: Value };
+  'desktop:mcp.exitedWithCode': { code: Value };
+  'desktop:mcp.exitedEarly': Record<string, never>;
+  'desktop:mcp.connectTimeout': Record<string, never>;
+  'desktop:mcp.disconnected': Record<string, never>;
   'desktop:connect.lines': { what: Value; check: Value };
   'desktop:connect.via': { proxy: Value };
   'desktop:connect.tooLong': Record<string, never>;
@@ -5130,6 +5437,7 @@ export type Messages = {
   'help:figures.notify.phone': Record<string, never>;
   'help:figures.notify.muted': Record<string, never>;
   'help:figures.notify.nothing': Record<string, never>;
+  'help:figures.notify.deviceQuietTo': Record<string, never>;
   'help:figures.notify.viewed': Record<string, never>;
   'help:figures.notify.seen': Record<string, never>;
   'help:figures.forward.server': Record<string, never>;
@@ -5137,6 +5445,11 @@ export type Messages = {
   'help:figures.forward.channel': Record<string, never>;
   'help:figures.forward.reaches': Record<string, never>;
   'help:figures.forward.session': Record<string, never>;
+  'help:figures.mcp.server': Record<string, never>;
+  'help:figures.mcp.session': Record<string, never>;
+  'help:figures.mcp.auto': Record<string, never>;
+  'help:figures.mcp.channel': Record<string, never>;
+  'help:figures.mcp.hosted': Record<string, never>;
   'help:articles.how-it-works.title': Record<string, never>;
   'help:articles.how-it-works.lead': Record<string, never>;
   'help:articles.how-it-works.words': Record<string, never>;
@@ -5305,11 +5618,61 @@ export type Messages = {
   'help:articles.forwards.blocks.note1.text': Record<string, never>;
   'help:articles.forwards.blocks.mcp': Record<string, never>;
   'help:articles.forwards.blocks.p4': Record<string, never>;
-  'help:articles.forwards.blocks.code2.label': Record<string, never>;
-  'help:articles.forwards.blocks.code2.text': Record<string, never>;
-  'help:articles.forwards.blocks.prompts2.items.0.text': Record<string, never>;
-  'help:articles.forwards.blocks.note2.title': Record<string, never>;
-  'help:articles.forwards.blocks.note2.text': Record<string, never>;
+  'help:articles.mcp.title': Record<string, never>;
+  'help:articles.mcp.lead': Record<string, never>;
+  'help:articles.mcp.words': Record<string, never>;
+  'help:articles.mcp.blocks.where': Record<string, never>;
+  'help:articles.mcp.blocks.table1.head.0': Record<string, never>;
+  'help:articles.mcp.blocks.table1.head.1': Record<string, never>;
+  'help:articles.mcp.blocks.table1.rows.0.0': Record<string, never>;
+  'help:articles.mcp.blocks.table1.rows.0.1': Record<string, never>;
+  'help:articles.mcp.blocks.table1.rows.1.0': Record<string, never>;
+  'help:articles.mcp.blocks.table1.rows.1.1': Record<string, never>;
+  'help:articles.mcp.blocks.p0': Record<string, never>;
+  'help:articles.mcp.blocks.p1': Record<string, never>;
+  'help:articles.mcp.blocks.add': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.0.title': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.0.text': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.0.action': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.1.title': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.1.text': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.2.title': Record<string, never>;
+  'help:articles.mcp.blocks.steps1.2.text': Record<string, never>;
+  'help:articles.mcp.blocks.kinds': Record<string, never>;
+  'help:articles.mcp.blocks.table2.head.0': Record<string, never>;
+  'help:articles.mcp.blocks.table2.head.1': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.0.0': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.0.1': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.1.0': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.1.1': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.2.0': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.2.1': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.3.0': Record<string, never>;
+  'help:articles.mcp.blocks.table2.rows.3.1': Record<string, never>;
+  'help:articles.mcp.blocks.code2.label': Record<string, never>;
+  'help:articles.mcp.blocks.code2.text': Record<string, never>;
+  'help:articles.mcp.blocks.claude': Record<string, never>;
+  'help:articles.mcp.blocks.p2': Record<string, never>;
+  'help:articles.mcp.blocks.prompts1.items.0.text': Record<string, never>;
+  'help:articles.mcp.blocks.prompts1.items.1.text': Record<string, never>;
+  'help:articles.mcp.blocks.ccdt': Record<string, never>;
+  'help:articles.mcp.blocks.code1.label': Record<string, never>;
+  'help:articles.mcp.blocks.code1.text': Record<string, never>;
+  'help:articles.mcp.blocks.p3': Record<string, never>;
+  'help:articles.mcp.blocks.servers': Record<string, never>;
+  'help:articles.mcp.blocks.p4': Record<string, never>;
+  'help:articles.mcp.blocks.list2.0': Record<string, never>;
+  'help:articles.mcp.blocks.list2.1': Record<string, never>;
+  'help:articles.mcp.blocks.list2.2': Record<string, never>;
+  'help:articles.mcp.blocks.list2.3': Record<string, never>;
+  'help:articles.mcp.blocks.status': Record<string, never>;
+  'help:articles.mcp.blocks.list1.0': Record<string, never>;
+  'help:articles.mcp.blocks.list1.1': Record<string, never>;
+  'help:articles.mcp.blocks.list1.2': Record<string, never>;
+  'help:articles.mcp.blocks.list1.3': Record<string, never>;
+  'help:articles.mcp.blocks.list1.4': Record<string, never>;
+  'help:articles.mcp.blocks.note1.title': Record<string, never>;
+  'help:articles.mcp.blocks.note1.text': Record<string, never>;
   'help:articles.always-online.title': Record<string, never>;
   'help:articles.always-online.lead': Record<string, never>;
   'help:articles.always-online.words': Record<string, never>;
@@ -5726,7 +6089,11 @@ export type Messages = {
   'help:articles.background.blocks.list2.0': Record<string, never>;
   'help:articles.background.blocks.list2.1': Record<string, never>;
   'help:articles.background.blocks.list2.2': Record<string, never>;
+  'help:articles.background.blocks.quiet-devices': Record<string, never>;
+  'help:articles.background.blocks.list3.0': Record<string, never>;
+  'help:articles.background.blocks.list3.1': Record<string, never>;
   'help:articles.background.news.mute': Record<string, never>;
+  'help:articles.background.news.quiet-devices': Record<string, never>;
   'help:articles.upgrade.title': Record<string, never>;
   'help:articles.upgrade.lead': Record<string, never>;
   'help:articles.upgrade.words': Record<string, never>;
@@ -5888,6 +6255,7 @@ export type Messages = {
   'nav:notice.question': Record<string, never>;
   'nav:notice.approval': Record<string, never>;
   'nav:notice.taskFailed': Record<string, never>;
+  'nav:notice.mcpFailed': { name: Value };
   'nav:notice.failedBody': { title: Value; error: Value };
   'nav:notice.disconnected': Record<string, never>;
   'nav:notice.scheduleNotSent': Record<string, never>;
@@ -5932,6 +6300,12 @@ export type Messages = {
   'nav:localProjects': Record<string, never>;
   'nav:refreshCatalog': Record<string, never>;
   'nav:noSessionsForService': Record<string, never>;
+  'nav:deviceActions': { name: Value };
+  'nav:quietThisDevice': Record<string, never>;
+  'nav:unquietThisDevice': Record<string, never>;
+  'nav:deviceQuiet': { name: Value };
+  'nav:quietDevice': { name: Value };
+  'nav:unquietDevice': { name: Value };
   'schedules:file.key': Record<string, never>;
   'schedules:file.guide.intro': Record<string, never>;
   'schedules:file.guide.reload': Record<string, never>;
@@ -6132,6 +6506,7 @@ export type Messages = {
   'service:notice.lostConfig': Record<string, never>;
   'service:notice.terminalCommand': { command: Value };
   'service:notice.terminalCommandOutput': { command: Value; output: Value };
+  'service:notice.mcpFailed': { names: ListValue };
   'service:update.untracked': Record<string, never>;
   'service:update.upgrading': Record<string, never>;
   'service:update.held': { reasons: ListValue };
@@ -6743,6 +7118,10 @@ export type Messages = {
   'settings:section.connection.words': Record<string, never>;
   'settings:section.forwards.name': Record<string, never>;
   'settings:section.forwards.words': Record<string, never>;
+  'settings:section.mcp.name': Record<string, never>;
+  'settings:section.mcp.words': Record<string, never>;
+  'settings:section.mcpBrowser.name': Record<string, never>;
+  'settings:section.mcpBrowser.words': Record<string, never>;
   'settings:section.notifications.name': Record<string, never>;
   'settings:section.notifications.words': Record<string, never>;
   'settings:section.shortcuts.name': Record<string, never>;
@@ -6803,6 +7182,52 @@ export type Messages = {
   'settings:forwards.request.turnsOn': Record<string, never>;
   'settings:forwards.request.decline': Record<string, never>;
   'settings:forwards.request.accept': Record<string, never>;
+  'settings:mcp.scope': Record<string, never>;
+  'settings:mcp.intro': Record<string, never>;
+  'settings:mcp.list': Record<string, never>;
+  'settings:mcp.empty': Record<string, never>;
+  'settings:mcp.configFile': Record<string, never>;
+  'settings:mcp.envKeys': { keys: Value };
+  'settings:mcp.headerKeys': { keys: Value };
+  'settings:mcp.inClaude': { name: Value };
+  'settings:mcp.allServices': Record<string, never>;
+  'settings:mcp.otherServices': { count: number };
+  'settings:mcp.state.ready': Record<string, never>;
+  'settings:mcp.state.readyTools': { count: number };
+  'settings:mcp.state.connecting': Record<string, never>;
+  'settings:mcp.state.idle': Record<string, never>;
+  'settings:mcp.state.error': Record<string, never>;
+  'settings:mcp.state.disabled': Record<string, never>;
+  'settings:mcp.toggle': { name: Value };
+  'settings:mcp.remove': { name: Value };
+  'settings:mcp.add': Record<string, never>;
+  'settings:mcp.addConfirm': Record<string, never>;
+  'settings:mcp.mode.label': Record<string, never>;
+  'settings:mcp.mode.json': Record<string, never>;
+  'settings:mcp.name': Record<string, never>;
+  'settings:mcp.command': Record<string, never>;
+  'settings:mcp.moreOptions': Record<string, never>;
+  'settings:mcp.cwd': Record<string, never>;
+  'settings:mcp.env': Record<string, never>;
+  'settings:mcp.envDetail': Record<string, never>;
+  'settings:mcp.url': Record<string, never>;
+  'settings:mcp.headers': Record<string, never>;
+  'settings:mcp.headersPlaceholder': Record<string, never>;
+  'settings:mcp.headersDetail': Record<string, never>;
+  'settings:mcp.json': Record<string, never>;
+  'settings:mcp.jsonDetail': Record<string, never>;
+  'settings:mcp.jsonName': Record<string, never>;
+  'settings:mcp.jsonPreview': Record<string, never>;
+  'settings:mcp.jsonSkipped': Record<string, never>;
+  'settings:mcp.skip.INVALID_NAME': Record<string, never>;
+  'settings:mcp.skip.UNSUPPORTED_TRANSPORT': Record<string, never>;
+  'settings:mcp.skip.INVALID_CONFIG': Record<string, never>;
+  'settings:mcp.badEnvLine': { line: Value };
+  'settings:mcp.badHeaderLine': { line: Value };
+  'settings:mcp.readonlyScope': Record<string, never>;
+  'settings:mcp.readonlyIntro': Record<string, never>;
+  'settings:mcp.noComputers': Record<string, never>;
+  'settings:mcp.deviceEmpty': Record<string, never>;
   'settings:notify.done.title': Record<string, never>;
   'settings:notify.done.detail': Record<string, never>;
   'settings:notify.failed.title': Record<string, never>;
@@ -6822,6 +7247,11 @@ export type Messages = {
   'settings:notify.sound': Record<string, never>;
   'settings:notify.soundDetail': Record<string, never>;
   'settings:notify.which': Record<string, never>;
+  'settings:notify.devices.heading': Record<string, never>;
+  'settings:notify.devices.intro': Record<string, never>;
+  'settings:notify.devices.thisComputer': { name: Value };
+  'settings:notify.devices.switch': { name: Value };
+  'settings:notify.devices.none': Record<string, never>;
   'settings:notify.testTitle': Record<string, never>;
   'settings:notify.testBody': Record<string, never>;
   'settings:notify.test': Record<string, never>;

@@ -102,7 +102,7 @@ import { useNotifications } from './notifications.ts';
 import SyncDialog from './SyncDialog.tsx';
 import { sidesOf } from './instructionsSync.ts';
 import { isInside, isNewer, pathKey, projectName } from './paths.ts';
-import { getPrefs, setPrefs, toggled, usePrefs } from './prefs.ts';
+import { getPrefs, setPrefs, setQuietDevice, toggled, usePrefs } from './prefs.ts';
 import { UPDATE_TICK_MS, lookDue } from './update-check.ts';
 import { actions, comboOf, keyFor, show as comboText } from './shortcuts.ts';
 import type { Action } from './shortcuts.ts';
@@ -148,6 +148,7 @@ type OpenMenu = MenuPosition &
   (
     | { kind: 'session'; sessionId: string }
     | { kind: 'project'; deviceId: string; path: string }
+    | { kind: 'device'; deviceId: string; name: string }
     | { kind: 'move'; sessionId: string }
     | { kind: 'settings' }
     | { kind: 'update' }
@@ -1451,10 +1452,34 @@ export function App({
     () => (foreground && place.page === 'chat' ? client.state.selectedId : null),
     profileId,
   );
+  const placeRef = useRef(place);
+  placeRef.current = place;
   useEffect(() =>
-    window.desktop?.onNotifyClicked((sessionId) => {
+    window.desktop?.onNotifyClicked((sessionId, settingsSection) => {
+      if (settingsSection === 'mcp') {
+        open('settings', 'mcp');
+        return;
+      }
       if (sessionId) void profiles.select(profileId, true, undefined, sessionId);
     }, profileId),
+  );
+  useEffect(
+    () =>
+      window.desktop?.mcp?.onFailed?.(({ name, error }) => {
+        const viewingMcp =
+          placeRef.current.page === 'settings' &&
+          placeRef.current.section === 'mcp' &&
+          document.hasFocus() &&
+          document.visibilityState !== 'hidden';
+        if (viewingMcp) return;
+        notifications.push({
+          kind: 'failed',
+          title: t('nav:notice.mcpFailed', { name }),
+          body: error || t('settings:mcp.state.error'),
+          settingsSection: 'mcp',
+        });
+      }),
+    [notifications.push, t],
   );
   const schedules = useSchedules(
     async (task, due) => {
@@ -1646,9 +1671,21 @@ export function App({
         setError(error instanceof Error ? error.message : t('common:failed')),
       );
   }
+  function deviceMenu(deviceId: string): MenuItem[] {
+    const quiet = prefs.notify.quietDevices.includes(deviceId);
+    return [
+      {
+        label: quiet ? t('nav:unquietThisDevice') : t('nav:quietThisDevice'),
+        icon: quiet ? <Bell /> : <BellOff />,
+        run: () => setQuietDevice(deviceId, !quiet),
+      },
+    ];
+  }
   function sessionMenu(session: Session): MenuItem[] {
     const idle = connected && !busy && !refreshing;
     const pinned = prefs.pinnedSessions.includes(session.id);
+    const device = session.device;
+    const quietDevice = !!device && prefs.notify.quietDevices.includes(device.id);
     return [
       {
         label: pinned ? t('nav:unpin') : t('nav:pin'),
@@ -1665,6 +1702,17 @@ export function App({
         disabled: !connected,
         run: () => muteSession(session.id, !session.muted),
       },
+      ...(!onThis(session) && device
+        ? [
+            {
+              label: quietDevice
+                ? t('nav:unquietDevice', { name: deviceName(t, device, state.serverDeviceId) })
+                : t('nav:quietDevice', { name: deviceName(t, device, state.serverDeviceId) }),
+              icon: quietDevice ? <Bell /> : <BellOff />,
+              run: () => setQuietDevice(device.id, !quietDevice),
+            },
+          ]
+        : []),
       {
         label: t('session:action.rename'),
         icon: <Pencil />,
@@ -2442,20 +2490,25 @@ export function App({
               label: t('nav:projectActions', { path: menu.path }),
               items: projectMenu(menuProject!),
             }
-          : menu.kind === 'move'
+          : menu.kind === 'device'
             ? {
-                label: t('session:composer.project'),
-                heading: t('session:project.moveHint'),
-                items: moved ? moveMenu(moved) : [],
+                label: t('nav:deviceActions', { name: menu.name }),
+                items: deviceMenu(menu.deviceId),
               }
-            : menu.kind === 'settings'
-              ? { label: t('nav:page.settings'), items: settingsMenu }
-              : menu.kind === 'update'
-                ? { label: t('nav:page.update'), items: updates }
-                : {
-                    label: menu.label,
-                    items: barMenus.find((item) => item.label === menu.label)?.items ?? [],
-                  };
+            : menu.kind === 'move'
+              ? {
+                  label: t('session:composer.project'),
+                  heading: t('session:project.moveHint'),
+                  items: moved ? moveMenu(moved) : [],
+                }
+              : menu.kind === 'settings'
+                ? { label: t('nav:page.settings'), items: settingsMenu }
+                : menu.kind === 'update'
+                  ? { label: t('nav:page.update'), items: updates }
+                  : {
+                      label: menu.label,
+                      items: barMenus.find((item) => item.label === menu.label)?.items ?? [],
+                    };
   const quotaFooter =
     inBrowser && nativeMode ? (
       <QuotaSummary
@@ -2485,7 +2538,7 @@ export function App({
                   ? t('nav:bar.settings')
                   : inBrowser && place.section === 'account'
                     ? t('nav:title.usage')
-                    : sectionName(t, place.section)
+                    : sectionName(t, place.section, inBrowser)
         }
         back={
           !inBrowser && narrow() && place.page === 'settings'
@@ -2677,6 +2730,7 @@ export function App({
               const profile = profiles.profiles.find((item) => item.id === remote.source.id);
               if (profile) void switchProfile(profile.id, !!profile.token, remote.session.id);
             }}
+            openSettingsSection={(section) => open('settings', section)}
             newSession={() => {
               void newSession();
             }}
@@ -2707,6 +2761,9 @@ export function App({
                       path: entry.path,
                       ...position,
                     })
+            }
+            deviceMenu={(device, position) =>
+              setMenu({ kind: 'device', deviceId: device.id, name: device.name, ...position })
             }
             footer={quotaFooter}
           />
