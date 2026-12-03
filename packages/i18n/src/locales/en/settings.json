@@ -224,9 +224,17 @@
       "name": "Port forwarding",
       "words": "forward port tunnel local service dev server database SSH Claude access loopback"
     },
+    "mcp": {
+      "name": "MCP (this computer)",
+      "words": "MCP tools stdio Streamable HTTP SSE local Playwright browser server ccdt"
+    },
+    "mcpBrowser": {
+      "name": "Computer MCPs",
+      "words": "MCP tools computers status local read-only ccdt"
+    },
     "notifications": {
       "name": "Notifications",
-      "words": "alert done failed approval question scheduled task connection sound mute push plugin phone"
+      "words": "alert done failed approval question scheduled task connection sound mute push plugin phone computer device quiet"
     },
     "shortcuts": {
       "name": "Shortcuts",
@@ -321,6 +329,62 @@
       "accept": "Allow"
     }
   },
+  "mcp": {
+    "scope": "Kept on this computer and shared with ccdt. New ones are for this service only.",
+    "intro": "Changes take effect right away. You can also manage them with ccdt mcp or ask Claude to add one.",
+    "list": "Configured MCP servers",
+    "empty": "No MCP servers yet.",
+    "configFile": "Config file",
+    "envKeys": "Env: {{keys}}",
+    "headerKeys": "Headers: {{keys}}",
+    "inClaude": "In Claude: {{name}}",
+    "allServices": "All services",
+    "otherServices_one": "Also {{count}} other service",
+    "otherServices_other": "Also {{count}} other services",
+    "state": {
+      "ready": "Connected",
+      "readyTools_one": "Connected · {{count}} tool",
+      "readyTools_other": "Connected · {{count}} tools",
+      "connecting": "Connecting",
+      "idle": "Not started",
+      "error": "Failed",
+      "disabled": "Disabled"
+    },
+    "toggle": "Use {{name}} on this service",
+    "remove": "Remove {{name}}",
+    "add": "Add MCP",
+    "addConfirm": "Add",
+    "mode": {
+      "label": "Add method",
+      "json": "Paste JSON"
+    },
+    "name": "Name",
+    "command": "Start command",
+    "moreOptions": "More options",
+    "cwd": "Working directory (optional)",
+    "env": "Environment variables (optional)",
+    "envDetail": "One KEY=VALUE per line; ${NAME} expands from this computer’s environment.",
+    "url": "URL",
+    "headers": "Headers (optional)",
+    "headersPlaceholder": "Name: Value",
+    "headersDetail": "One Name: Value per line; ${NAME} expands from this computer’s environment.",
+    "json": "JSON configuration",
+    "jsonDetail": "{ \"mcpServers\": … } or a single server.",
+    "jsonName": "Name (only for a single server object)",
+    "jsonPreview": "Will add or update",
+    "jsonSkipped": "Skipped",
+    "skip": {
+      "INVALID_NAME": "Invalid name",
+      "UNSUPPORTED_TRANSPORT": "Unsupported transport",
+      "INVALID_CONFIG": "Invalid configuration"
+    },
+    "badEnvLine": "Environment variable on line {{line}} must be KEY=VALUE.",
+    "badHeaderLine": "Header on line {{line}} must be Name: Value.",
+    "readonlyScope": "Local MCP servers reported by online computers (read-only).",
+    "readonlyIntro": "Manage them in that computer’s desktop client or with ccdt mcp, or ask Claude to add one.",
+    "noComputers": "No computers are online right now.",
+    "deviceEmpty": "No MCP servers configured."
+  },
   "notify": {
     "done": {
       "title": "Task done",
@@ -353,6 +417,13 @@
     "sound": "Sound",
     "soundDetail": "Plays the system’s notification sound with each system notification",
     "which": "What to notify about",
+    "devices": {
+      "heading": "Which computers to notify about",
+      "intro": "Applies only here: turning one off stops alerts and unread counts while keeping list entries. Unlike session mute, phone push plugins are unaffected.",
+      "thisComputer": "{{name}} (this computer)",
+      "switch": "Notify for {{name}} here",
+      "none": "No known computers yet."
+    },
     "testTitle": "Test notification",
     "testBody": "Notifications work.",
     "test": "Send a test notification",

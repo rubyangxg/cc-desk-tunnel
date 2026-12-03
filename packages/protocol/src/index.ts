@@ -9,7 +9,7 @@ export * from './web-certificate.ts';
 export * from './plugins.ts';
 export * from './tasks.ts';
 
-export const PROTOCOL_VERSION = 31;
+export const PROTOCOL_VERSION = 32;
 // The release each protocol version began with, from 0.2.4 on: a client newer than its service signs in with
 // the service's number to have it upgrade (see the README). A new number adds its line here.
 export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
@@ -36,6 +36,7 @@ export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
   '0.3.18': 29,
   '0.3.22': 30,
   '0.3.23': 31,
+  '0.3.25': 32,
   // The personal fork kept protocol 17 through 0.4.9, then followed its own 0.4.x bumps.
   '0.4.10': 18,
   '0.4.11': 19,
@@ -1351,6 +1352,55 @@ export const forwardRequestSchema = z.object({
 });
 export type ForwardRequest = z.infer<typeof forwardRequestSchema>;
 
+// Local MCP servers on a computer, reached through the built-in `TUNNEL_TARGETS.mcp` stream rather than user port
+// forwards. Only wire-safe summaries leave the computer (no commands, URLs, headers, or env values).
+export const MAX_MCP_SERVERS = 32;
+export const MAX_MCP_ERROR_LENGTH = 300;
+export const mcpServerNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/)
+  .refine((name) => !name.includes('__'), 'MCP server name cannot contain consecutive underscores');
+// Server-computed Claude Code MCP server name (`<deviceKey>-<name>`, truncated to <= 60 chars with a
+// stable hash suffix on the server). Sent downward in `devices[].mcps`; never accepted on `mcp.offer`.
+export const ccMcpNameSchema = z
+  .string()
+  .regex(/^[a-z0-9][A-Za-z0-9_-]{0,59}$/)
+  .refine(
+    (name) => !name.includes('__'),
+    'Claude MCP server name cannot contain consecutive underscores',
+  );
+export const mcpTransportSchema = z.enum(['stdio', 'http', 'sse']);
+export const mcpServerStateSchema = z.enum(['idle', 'connecting', 'ready', 'error']);
+export const mcpServerSummarySchema = z
+  .object({
+    name: mcpServerNameSchema,
+    transport: mcpTransportSchema,
+    state: mcpServerStateSchema,
+    tools: z.number().int().min(0).max(10_000).optional(),
+    error: z.string().max(MAX_MCP_ERROR_LENGTH).optional(),
+  })
+  .strict();
+export type McpServerSummary = z.infer<typeof mcpServerSummarySchema>;
+export const deviceMcpSummarySchema = mcpServerSummarySchema.extend({
+  ccName: ccMcpNameSchema.optional(),
+});
+export type DeviceMcpSummary = z.infer<typeof deviceMcpSummarySchema>;
+// Sent by the connection carrying the execution channel once `tunnel.ready` arrives and whenever the computer's
+// enabled MCP list or upstream states change.
+export const mcpOfferSchema = z
+  .object({
+    type: z.literal('mcp.offer'),
+    servers: z
+      .array(mcpServerSummarySchema)
+      .max(MAX_MCP_SERVERS)
+      .refine(
+        (servers) => new Set(servers.map((server) => server.name)).size === servers.length,
+        'Duplicate MCP server names',
+      ),
+  })
+  .strict();
+export type McpOffer = z.infer<typeof mcpOfferSchema>;
+
 const readyMessageSchema = z.object({
   type: z.literal('ready'),
   protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -1532,6 +1582,8 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
         // The shells the computer runs scripts in, and the one its user prefers, if any; none for the service.
         shells: z.array(deviceShellSchema).optional(),
         shell: deviceShellSchema.optional(),
+        // Enabled local MCP servers reported by this computer, wire-safe summaries with server-assigned `ccName`.
+        mcps: z.array(deviceMcpSummarySchema).max(MAX_MCP_SERVERS).optional(),
       }),
     ),
   }),
@@ -1662,9 +1714,9 @@ export const tunnelCarrierSchema = z
 export type TunnelCarrier = z.infer<typeof tunnelCarrierSchema>;
 // How a carrier is closed when it could not be attached.
 export const TUNNEL_CLOSE = { refused: 4001, unknown: 4004 } as const;
-// What a CONNECT stream names to reach the device's own SSH service: a name under `.invalid` (RFC 6761), which
-// the device maps to its target itself and no resolver ever looks up.
-export const TUNNEL_TARGETS = { ssh: 'ssh.invalid:22' } as const;
+// What a CONNECT stream names to reach built-in device targets (its SSH service or local MCP hub): names under
+// `.invalid` (RFC 6761), which the device maps itself and no resolver ever looks up.
+export const TUNNEL_TARGETS = { ssh: 'ssh.invalid:22', mcp: 'mcp.invalid:1' } as const;
 // What a CONNECT stream names to reach a forward the device offered: its ID, which the device maps to the address
 // it keeps for it. The service never learns that address.
 export const forwardTarget = (id: string) => `${id}.forward.invalid:1`;

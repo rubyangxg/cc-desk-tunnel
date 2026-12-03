@@ -165,6 +165,7 @@
       "phone": "Pushed to phone",
       "muted": "Session B · muted",
       "nothing": "Nothing",
+      "deviceQuietTo": "List only · phone still on",
       "viewed": "Session you’re looking at",
       "seen": "Not again"
     },
@@ -174,6 +175,13 @@
       "channel": "Encrypted channel",
       "reaches": "An address this computer reaches",
       "session": "Debug the sign-up page"
+    },
+    "mcp": {
+      "server": "Server",
+      "session": "Session on this computer",
+      "auto": "Attaches this computer’s MCPs automatically",
+      "channel": "Encrypted channel",
+      "hosted": "Hosted by the client; no port forward needed"
     }
   },
   "articles": {
@@ -526,21 +534,109 @@
           "text": "Claude can run commands on this computer anyway. Asking you makes every forward your decision and visible; remove the ones you no longer need."
         },
         "mcp": "Use an MCP server on this computer",
-        "p4": "An MCP server running over HTTP on this computer: forward its port, add it to Claude Code on the server, and new sessions can use its tools. `--scope user` makes it available to every session.",
-        "code2": {
-          "label": "On the server (port 8931 forwarded, for example)",
-          "text": "claude mcp add --scope user --transport http mytools http://127.0.0.1:8931/mcp"
+        "p4": "You don’t need port forwarding for MCP servers on this computer—use [MCP on your computer](#mcp) instead (supports stdio, Streamable HTTP and SSE, taking effect right away)."
+      }
+    },
+    "mcp": {
+      "title": "MCP on your computer",
+      "lead": "Claude Code runs on the server: any MCP server the server can reach has always worked when configured on the server; MCP servers that live only on your computer or its network are bridged in by that computer.",
+      "words": "MCP local tools stdio Streamable HTTP SSE JSON Playwright browser Figma database ccdt mcp mcp.json port forwarding security software services server cloud public",
+      "blocks": {
+        "where": "Two places for an MCP server",
+        "table1": {
+          "head": ["Where", "For"],
+          "rows": [
+            [
+              "**On the server** (`claude mcp add`)",
+              "What the server reaches directly: public MCP services and programs installed on the server. Background sessions keep them while your computer is off."
+            ],
+            [
+              "**On your computer** (this article)",
+              "What only your computer reaches: local programs (browsers, design tools), intranet services, tools that need local secrets. Each session gets those of its own computer."
+            ]
+          ]
         },
-        "prompts2": {
+        "p0": "Without it, Claude could reach such tools only by running commands on your computer over ssh; bridged as MCP servers they become Claude’s own tools, with approvals, images and progress as usual.",
+        "p1": "The desktop client or [ccdt online](#always-online) hosts your configured MCP servers right on the computer and bridges them to Claude on the server over the existing encrypted channel; multiple desktop windows and `ccdt` on the same computer automatically share one set of MCP processes instead of starting duplicates. Both chat sessions and [ccdt](#ccdt) terminals use them without changing the server’s global Claude Code config.",
+        "add": "Add in settings",
+        "steps1": [
+          {
+            "title": "Open MCP in settings",
+            "text": "The desktop client opens “MCP (this computer)”; a browser or phone opens the read-only “Computer MCPs” view.",
+            "action": "Open MCP settings"
+          },
+          {
+            "title": "Add a server",
+            "text": "Choose Paste JSON, stdio, Streamable HTTP or SSE for the config you have (see [Which kind to pick](#mcp#kinds) below). Environment variables and headers can reference this computer’s variables with `${NAME}`; secrets stay on this computer."
+          },
+          {
+            "title": "Active right away",
+            "text": "It starts as soon as you save and shows Connected with its tool count. Chat sessions already under way pick it up at once, without restarting."
+          }
+        ],
+        "kinds": "Which kind to pick",
+        "table2": {
+          "head": ["Method", "When to use and example"],
+          "rows": [
+            [
+              "**Paste JSON** (default)",
+              "Most MCP docs give an `mcpServers` JSON snippet—paste it as is (a single server object works too with a name). See the example below."
+            ],
+            [
+              "**stdio**",
+              "A program started by this computer, usually written as `npx …`, `uvx …` or an executable path in docs; enter the full command on one line, e.g. `npx -y @playwright/mcp@latest`."
+            ],
+            [
+              "**Streamable HTTP**",
+              "The URL of an already running MCP service, local or remote—what most remote MCP servers use today; e.g. `http://127.0.0.1:3845/mcp`, with secrets in headers such as `Authorization: Bearer ${TOKEN}` (`${NAME}` expands from this computer’s environment)."
+            ],
+            [
+              "**SSE**",
+              "An older transport—pick it only when the provider’s docs specifically say SSE; e.g. `http://127.0.0.1:3845/sse`."
+            ]
+          ]
+        },
+        "code2": {
+          "label": "Paste JSON example",
+          "text": "{\n  \"mcpServers\": {\n    \"playwright\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"@playwright/mcp@latest\"]\n    }\n  }\n}"
+        },
+        "claude": "Ask Claude to add one",
+        "p2": "You can also just tell Claude: it runs `ccdt mcp add` on the session’s computer for you, and changes take effect immediately.",
+        "prompts1": {
           "items": [
             {
-              "text": "An MCP server on my computer listens on port 8931 at /mcp. Forward it to the server and add it to Claude Code."
+              "text": "Add a Playwright MCP on this computer so you can control my local browser"
+            },
+            {
+              "text": "Figma’s MCP is running on port 3845 here (http://127.0.0.1:3845/mcp)—add it for me"
             }
           ]
         },
-        "note2": {
-          "title": "Coming: dedicated MCP support",
-          "text": "For now only MCP servers that speak HTTP work; ones started as a command (stdio) don’t yet. A later version will manage this computer’s MCP servers right in the client, with no forward or setup of your own."
+        "ccdt": "Manage from a terminal",
+        "code1": {
+          "label": "Command and URL examples",
+          "text": "ccdt mcp add playwright -- npx -y @playwright/mcp@latest\nccdt mcp add -t http figma http://127.0.0.1:3845/mcp\nccdt mcp list"
+        },
+        "p3": "The syntax mirrors `claude mcp`: `add-json` adds from JSON, `enable` / `disable` toggles, `remove` deletes and `get` inspects (with secrets redacted). Headless machines work the same way with [ccdt online](#always-online).",
+        "servers": "With several services",
+        "p4": "A computer keeps one MCP list, and each entry records which services may use it:",
+        "list2": [
+          "**New ones are for the current service only**: one added in a service’s window is for that service; one Claude adds is for the service it runs on.",
+          "**Switches act on the current service**: each switch in settings turns the entry on or off for this window’s service; entries note “All services” or “Also N other services”.",
+          "**Earlier entries are for every service**: turned off on one service, they stay on for the others.",
+          "**In a terminal**: `ccdt mcp add`, `add-json`, `enable` and `disable` act on the current service by default; add `--server <name>` to target another service (`list` and `get` also show that service’s on/off state), or `--all-services` to act on every service."
+        ],
+        "status": "Status and troubleshooting",
+        "list1": [
+          "**Available only while that computer is online**: MCP servers run on the session’s own computer; tools are unavailable while it is offline and recover once it reconnects.",
+          "**Terminal sessions keep the MCP servers they opened with**: one added later reaches a [ccdt](#ccdt) terminal the next time it opens; chat sessions pick it up at once.",
+          "**Check notifications and settings if one fails**: when an MCP on this computer fails to start or drops out, the desktop client notifies you—click it to open settings and see the reason; the chat also posts a short notice.",
+          "**Read-only on browser and phone**: “Computer MCPs” shows each online computer’s status; add or edit servers in that computer’s desktop client, with `ccdt mcp`, or by asking Claude.",
+          "**Security software**: the client and `ccdt` host upstream processes directly and open no listening port on the computer. If antivirus or a firewall blocks an MCP command, check its protection history; on a work computer, ask your IT first."
+        ],
+        "note1": {
+          "title": "How this differs from port forwarding",
+          "text": "Local MCP servers **don’t** need [port forwarding](#forwards) and work even when port forwarding is off—just add them here. Use [port forwarding](#forwards) only when other programs on the server (such as `curl` or a database client) need a TCP port on this computer."
         }
       }
     },
@@ -1215,7 +1311,7 @@
     "background": {
       "title": "Background and notifications",
       "lead": "Closing the window doesn’t disconnect; you’re told when a task is done or needs you, on your phone too if you like.",
-      "words": "tray background notification disconnect reconnect sleep several servers window push phone mute silence",
+      "words": "tray background notification disconnect reconnect sleep several servers window push phone mute silence computer quiet",
       "blocks": {
         "list1": [
           "**Closing the window only sends it to the tray**: the connection and tasks go on; right-click the tray icon and choose “Quit” to disconnect. While connected, the computer doesn’t go to sleep on its own.",
@@ -1231,10 +1327,16 @@
           "**Mute the session that’s too loud**: click “Mute” in the session menu, the File menu or the notification list. No window notifies of it any more and no plugin pushes it, approvals and questions included.",
           "**Marked in the sidebar**: a muted session has a crossed-out bell beside its name; “Settings → Notifications” lists them all, each unmuted with one click.",
           "**From ccdt too**: `ccdt mute <session>` and `ccdt unmute <session>`, for dispatched sessions that shouldn’t disturb anyone."
+        ],
+        "quiet-devices": "Silence a computer here",
+        "list3": [
+          "**Quiet one computer on this client**: right-click its name under “Other computers” in the sidebar, toggle it from its session menu, or switch it off in [Settings → Notifications](settings:notifications). No alert pops up here and the unread count doesn’t rise, while entries stay in the notification list.",
+          "**Unlike session mute**: this preference stays on the current client (shared across this desktop’s windows, separate per browser) and affects only here; other clients and server-side phone push plugins are unaffected. Click the crossed-out bell beside the computer’s name to resume."
         ]
       },
       "news": {
-        "mute": "Mute a session; push approvals and finished work to your phone"
+        "mute": "Mute a session; push approvals and finished work to your phone",
+        "quiet-devices": "Stop one computer’s sessions from alerting or counting as unread here"
       }
     },
     "upgrade": {
