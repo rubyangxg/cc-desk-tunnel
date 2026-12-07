@@ -400,7 +400,7 @@ const shapes: ArticleShape[] = [
       {
         kind: 'list',
         key: 'list1',
-        since: '0.3.27',
+        since: '0.4.65',
         news: true,
       },
       {
@@ -515,7 +515,7 @@ const shapes: ArticleShape[] = [
     id: 'bg-services',
     group: 'devices',
     icon: Activity,
-    since: '0.3.27',
+    since: '0.4.65',
     blocks: [
       { kind: 'p', key: 'p1' },
       { kind: 'figure', name: 'bg-services' },
@@ -536,7 +536,7 @@ const shapes: ArticleShape[] = [
     id: 'forwards',
     group: 'devices',
     icon: Waypoints,
-    since: '0.3.23',
+    since: '0.4.65',
     blocks: [
       { kind: 'p', key: 'p1' },
       { kind: 'figure', name: 'forward' },
@@ -559,7 +559,7 @@ const shapes: ArticleShape[] = [
     id: 'mcp',
     group: 'devices',
     icon: Blocks,
-    since: '0.3.25',
+    since: '0.4.65',
     blocks: [
       { kind: 'heading', id: 'where' },
       { kind: 'table', key: 'table1' },
@@ -675,7 +675,7 @@ const shapes: ArticleShape[] = [
         kind: 'callout',
         key: 'note1',
         tone: 'note',
-        since: '0.3.27',
+        since: '0.4.65',
         news: true,
       },
       {
@@ -1202,12 +1202,12 @@ const shapes: ArticleShape[] = [
       {
         kind: 'heading',
         id: 'long-lived',
-        since: '0.3.27',
+        since: '0.4.65',
       },
       {
         kind: 'list',
         key: 'list5',
-        since: '0.3.27',
+        since: '0.4.65',
       },
       {
         kind: 'heading',
@@ -1327,15 +1327,15 @@ const shapes: ArticleShape[] = [
     icon: BellRing,
     blocks: [
       { kind: 'list', key: 'list1' },
-      { kind: 'heading', id: 'push', since: '0.3.23' },
-      { kind: 'p', key: 'p1', since: '0.3.23' },
-      { kind: 'heading', id: 'mute', since: '0.3.23', news: true },
-      { kind: 'figure', name: 'notify', since: '0.3.23' },
-      { kind: 'list', key: 'list2', since: '0.3.23' },
-      { kind: 'heading', id: 'quiet-devices', since: '0.3.25', news: true },
-      { kind: 'list', key: 'list3', since: '0.3.25' },
-      { kind: 'heading', id: 'terminal', since: '0.3.27', news: true },
-      { kind: 'p', key: 'p2', since: '0.3.27' },
+      { kind: 'heading', id: 'push', since: '0.4.65' },
+      { kind: 'p', key: 'p1', since: '0.4.65' },
+      { kind: 'heading', id: 'mute', since: '0.4.65', news: true },
+      { kind: 'figure', name: 'notify', since: '0.4.65' },
+      { kind: 'list', key: 'list2', since: '0.4.65' },
+      { kind: 'heading', id: 'quiet-devices', since: '0.4.65', news: true },
+      { kind: 'list', key: 'list3', since: '0.4.65' },
+      { kind: 'heading', id: 'terminal', since: '0.4.65', news: true },
+      { kind: 'p', key: 'p2', since: '0.4.65' },
       {
         kind: 'actions',
         key: 'actions1',
@@ -1346,7 +1346,7 @@ const shapes: ArticleShape[] = [
   },
   {
     id: 'upgrade',
-    since: '0.4.64',
+    since: '0.4.65',
     group: 'care',
     icon: Download,
     blocks: [
