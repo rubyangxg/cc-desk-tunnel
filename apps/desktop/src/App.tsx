@@ -53,6 +53,7 @@ import type {
 } from '@cc-desk-tunnel/protocol';
 import {
   FORCED_UPGRADE_SINCE,
+  isWindowsPath,
   platformOf,
   projectOf,
   runWorking,
@@ -77,11 +78,14 @@ import { useDrawerSwipe } from './useDrawerSwipe.ts';
 import { useWebNavigation } from './useWebNavigation.ts';
 import type { Place } from './useWebNavigation.ts';
 import SchedulePanel from './SchedulePanel.tsx';
-import { outcomeText, taskMessage, useSchedules } from './schedules.ts';
+import { outcomeText, taskMessage, typeIntoTerminal, useSchedules } from './schedules.ts';
 import type { Scenario } from './Composer.tsx';
 import Conversation from './Conversation.tsx';
 import ReconnectNotice from './ReconnectNotice.tsx';
 import LoginPage from './LoginPage.tsx';
+import { BgTasksSidePanel } from './BgTasksPane.tsx';
+import { countRunningBgServices, sessionRunningBgServices, singleLineCommand } from './bgTasks.ts';
+import type { BgServiceTarget, SessionBgEntry } from './bgTasks.ts';
 import FilePanel from './FilePanel.tsx';
 import { filePlaces, nativeLabels, serverFolders, sessionFolder, sftpPath } from './files.ts';
 import type { FilePlace } from './files.ts';
@@ -131,6 +135,8 @@ import { SetupTokenDialog } from './SetupTokenDialog.tsx';
 import { ForwardRequestDialog } from './ForwardSettings.tsx';
 import { IconButton, Menu, Modal, WorkspaceVisible } from './ui.tsx';
 import type { MenuItem, MenuPosition } from './ui.tsx';
+import { hostTargets } from './links.ts';
+import type { FilesWhere } from './links.ts';
 
 // The notes of every version so far are read only when asked for, and stay out of what the window starts with.
 const ReleaseNotes = lazy(() => import('./ReleaseNotes.tsx'));
@@ -150,11 +156,14 @@ type OpenMenu = MenuPosition &
     | { kind: 'project'; deviceId: string; path: string }
     | { kind: 'device'; deviceId: string; name: string }
     | { kind: 'move'; sessionId: string }
+    | { kind: 'bgSession'; entries: readonly SessionBgEntry[] }
     | { kind: 'settings' }
     | { kind: 'update' }
     | { kind: 'bar'; label: string }
   );
 const narrow = () => matchMedia('(max-width: 700px)').matches;
+// How long a computer is given to say whether a path a reply named is there, before it counts as not.
+const LOOK_MS = 4000;
 
 // Owns the connection, the selection and every request; the components below render and report user intent.
 // On the desktop the window is a connection's: it signs in with what its sign-in window handed over, tells that
@@ -405,9 +414,14 @@ export function App({
   const reachable = (session: Session) =>
     state.devices.some((device) => device.id === session.device?.id && device.ready);
   const remote = away && reachable(selected);
-  // The file panel, beside the conversation on the desktop, or as a page in its place.
-  const filesAvailable = !browser && !!window.desktop?.files && place.page === 'chat';
-  const filesOpen = filesAvailable && prefs.filePanel.open;
+  // The right side panel: files + background tasks on the desktop, or background tasks alone in browser/mobile.
+  const hasFiles = !browser && !!window.desktop?.files;
+  const filesAvailable = hasFiles && place.page === 'chat';
+  const sidePanelAvailable = place.page === 'chat';
+  const [webBgOpen, setWebBgOpen] = useState(false);
+  const [bgViewOpen, setBgViewOpen] = useState(false);
+  const [bgRequest, setBgRequest] = useState<(BgServiceTarget & { at: number }) | null>(null);
+  const sidePanelOpen = sidePanelAvailable && (hasFiles ? prefs.filePanel.open : webBgOpen);
   const [filesPage, setFilesPage] = useState(false);
   const [filesWidth, setFilesWidth] = useState<number | null>(null);
   const [windowWidth, setWindowWidth] = useState(() => innerWidth);
@@ -425,12 +439,56 @@ export function App({
   const filesShownWidth = Math.min(filesWidth ?? prefs.filePanel.width, filesMax);
   const toggleFiles = () => {
     setFilesPage(false);
-    setPrefs((current) => ({
-      ...current,
-      filePanel: { ...current.filePanel, open: !current.filePanel.open },
-    }));
+    if (hasFiles) {
+      setPrefs((current) => ({
+        ...current,
+        filePanel: { ...current.filePanel, open: !current.filePanel.open },
+      }));
+    } else {
+      setWebBgOpen((open) => !open);
+    }
   };
+  const openBgService = useCallback(
+    (target?: { deviceId?: string; name: string }) => {
+      setFilesPage(false);
+      if (hasFiles) {
+        setBgViewOpen(true);
+        setPrefs((current) => ({
+          ...current,
+          filePanel: { ...current.filePanel, open: true },
+        }));
+      } else {
+        setWebBgOpen(true);
+      }
+      if (target) {
+        setBgRequest({
+          deviceId: target.deviceId ?? client.state.device?.id ?? '',
+          name: target.name,
+          at: Date.now(),
+        });
+      }
+    },
+    [client, hasFiles],
+  );
+  const runningBgCount = useMemo(() => countRunningBgServices(state.devices), [state.devices]);
+  const selectedRunningBg = useMemo(
+    () => sessionRunningBgServices(state.devices, selected?.id),
+    [state.devices, selected?.id],
+  );
   const serverDevice = state.devices.find((device) => device.server)?.id;
+  // Prefetches the Markdown/KaTeX renderer during browser idle time so opening a reply or README never flashes raw text.
+  useEffect(() => {
+    if ('requestIdleCallback' in window) {
+      const handle = window.requestIdleCallback(() => {
+        void import('./RichText.tsx');
+      });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = setTimeout(() => {
+      void import('./RichText.tsx');
+    }, 120);
+    return () => clearTimeout(timer);
+  }, []);
   const filesPlaces = useMemo(
     () => filePlaces(t, state.device, state.devices, state.files),
     [t, state.device, state.devices, state.files],
@@ -455,22 +513,95 @@ export function App({
   const [filesRequest, setFilesRequest] = useState<{
     place: string;
     path: string;
+    line?: number;
+    endLine?: number;
     at: number;
   } | null>(null);
-  const openInFiles = (path: string, here: boolean) => {
+  // Which computer a host a reply writes before a path is, for the selected session.
+  const hosts = useMemo(
+    () => hostTargets(state.devices, state.device?.id, selected?.device?.id),
+    [state.devices, state.device?.id, selected?.device?.id],
+  );
+  // The computers a path was found on, offered where it was clicked.
+  const [foundOn, setFoundOn] = useState<(MenuPosition & { items: MenuItem[] }) | null>(null);
+  // A place's path as its files are reached: another computer's over SFTP, where Windows writes /D:/x.
+  const pathIn = (placeId: string, path: string) =>
+    placeId === 'local' || placeId === 'server'
+      ? path
+      : sftpPath(path, platformOf(state.devices.find((device) => device.id === placeId)));
+  const showInFiles = (placeId: string, path: string, line?: number, endLine?: number) => {
+    setFoundOn(null);
+    setFilesPage(false);
+    setBgViewOpen(false);
+    setPrefs((current) => ({ ...current, filePanel: { ...current.filePanel, open: true } }));
+    setFilesRequest({
+      place: placeId,
+      path: pathIn(placeId, path),
+      line,
+      endLine,
+      at: Date.now(),
+    });
+  };
+  // `where`: this computer, the computer the session is on, the service (for a path of its own in a session whose
+  // project is on Windows, or one after its host), or another computer a host names. A path not there may be on
+  // another computer whose host the reply left out: it is looked for on those of its kind, Windows or not, and
+  // opens where it is, or where the user chooses when it is on more than one.
+  const openInFiles = async (
+    path: string,
+    where: FilesWhere,
+    line?: number,
+    endLine?: number,
+    at?: { x: number; y: number },
+  ) => {
     const device = selected?.device;
-    const placeId = here ? 'local' : device?.id === serverDevice ? 'server' : device?.id;
+    const placeId =
+      typeof where === 'object'
+        ? where.device
+        : where === 'here'
+          ? 'local'
+          : where === 'server' || device?.id === serverDevice
+            ? 'server'
+            : device?.id;
     if (!placeId || !filesPlaces.some((entry) => entry.id === placeId)) {
       setError(t('session:files.offline'));
       return;
     }
-    setFilesPage(false);
-    setPrefs((current) => ({ ...current, filePanel: { ...current.filePanel, open: true } }));
-    setFilesRequest({
-      place: placeId,
-      path: placeId === 'local' || placeId === 'server' ? path : sftpPath(path, platformOf(device)),
-      at: Date.now(),
-    });
+    const files = window.desktop!.files;
+    const there = (id: string) =>
+      Promise.race([
+        files.stat(id, pathIn(id, path)).then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => setTimeout(resolve, LOOK_MS, false)),
+      ]);
+    if (await there(placeId)) return showInFiles(placeId, path, line, endLine);
+    const windows = isWindowsPath(path);
+    const kindOf = (place: FilePlace) =>
+      place.kind === 'server'
+        ? 'linux'
+        : platformOf(
+            place.kind === 'local'
+              ? state.device
+              : state.devices.find((entry) => entry.id === place.id),
+          );
+    const others = filesPlaces.filter(
+      (place) => place.id !== placeId && (kindOf(place) === 'win32') === windows,
+    );
+    const found = (
+      await Promise.all(others.map(async (place) => ((await there(place.id)) ? place : null)))
+    ).filter((place) => !!place);
+    if (found.length === 1) return showInFiles(found[0]!.id, path, line, endLine);
+    if (found.length > 1 && at)
+      return setFoundOn({
+        ...at,
+        items: found.map((place) => ({
+          label: place.label,
+          run: () => showInFiles(place.id, path, line, endLine),
+        })),
+      });
+    // Found nowhere else: the panel says what is missing where the reply put it.
+    showInFiles(placeId, path, line, endLine);
   };
   function resizeFiles(event: ReactPointerEvent<HTMLDivElement>) {
     const startX = event.clientX;
@@ -660,7 +791,9 @@ export function App({
   const ownsRun = !!selected?.activeRun && (!away || remote);
   const queueEnabled = state.features.includes('message-queue');
   const sendMode = queueEnabled ? prefs.sendMode : 'direct';
-  // A native run accepts follow-up messages from wherever it can be worked on.
+  // A native run accepts follow-up messages from wherever it can be worked on. A terminal of ccdt holding the session
+  // takes them as typed at it, except while it waits on a choice there, which they would answer.
+  const terminalRun = selected?.activeRun?.surface === 'terminal' ? selected.activeRun : undefined;
   const inputDisabled =
     (!!selected && archive?.key !== archiveKey) ||
     !!linkedHistory?.forward ||
@@ -668,8 +801,9 @@ export function App({
     rotation.working ||
     busy ||
     !!history?.loading ||
-    selected?.activeRun?.surface === 'terminal' ||
-    (!!selected?.activeRun && ((!nativeMode && !queueEnabled) || !ownsRun)) ||
+    (terminalRun
+      ? terminalRun.activity === 'waiting'
+      : !!selected?.activeRun && ((!nativeMode && !queueEnabled) || !ownsRun)) ||
     refreshing;
   const draft = selected ? (drafts[selected.id] ?? '') : '';
   // The last turn of the session did not reach its end: it can be taken up again from the message box.
@@ -1164,14 +1298,26 @@ export function App({
       await client.request({ type: 'run.cancel', sessionId, runId: activeRun.id });
     });
   }
+  // The terminal holding the session is closed, wherever it is open; once it answers, the session is this window's.
+  function continueHere() {
+    const run = selected?.activeRun;
+    if (!selected || run?.surface !== 'terminal') return;
+    const sessionId = selected.id;
+    void act(async () => {
+      await client.request({ type: 'terminal.close', sessionId, terminalId: run.id });
+    });
+  }
   function disconnect() {
     if (browser) {
       void act(browser.logout);
       return;
     }
-    client.disconnect();
-    setForm((current) => (current.remember ? current : { ...current, token: '' }));
-    void window.desktop?.disconnectProxy(profileId);
+    void (async () => {
+      if ((await window.desktop?.bg?.confirmLeave?.()) === false) return;
+      client.disconnect();
+      setForm((current) => (current.remember ? current : { ...current, token: '' }));
+      void window.desktop?.disconnectProxy(profileId);
+    })();
   }
   async function switchProfile(
     id: string,
@@ -1186,6 +1332,7 @@ export function App({
     await act(async () => {
       if (!profiles.persistent) {
         if (!confirmSwitch()) return;
+        if ((await window.desktop?.bg?.confirmLeave?.()) === false) return;
         signedIn.current = false;
         client.disconnect();
         await window.desktop?.disconnectProxy(profileId);
@@ -1280,8 +1427,12 @@ export function App({
     open('chat');
     if (target.doing === 'addProject') void addProject();
     else if (target.doing === 'newSession') void newSession();
-    else if (target.doing === 'files' && !prefs.filePanel.open) toggleFiles();
-    else if (target.doing === 'syncInstructions' && selectedSync) setSyncing(selectedSync);
+    else if (target.doing === 'files') {
+      setBgViewOpen(false);
+      if (!prefs.filePanel.open) toggleFiles();
+    } else if (target.doing === 'bg') {
+      openBgService();
+    } else if (target.doing === 'syncInstructions' && selectedSync) setSyncing(selectedSync);
     else if (target.doing === 'exportSession' && selected) setExporting(selected);
   };
   // They act on the session selected, which must allow them.
@@ -1446,7 +1597,8 @@ export function App({
     return made;
   }
   // A due task is an ordinary message: to its session once that is idle, or to a session made for it. It is
-  // never queued into a run, and waits while this window's native terminal is open.
+  // never queued into a run. A session open in a terminal of ccdt takes it as if typed there, once the CLI is at
+  // rest at its prompt; with the terminal's model and effort, which only the terminal changes.
   const notifications = useNotifications(
     client,
     () => (foreground && place.page === 'chat' ? client.state.selectedId : null),
@@ -1455,12 +1607,14 @@ export function App({
   const placeRef = useRef(place);
   placeRef.current = place;
   useEffect(() =>
-    window.desktop?.onNotifyClicked((sessionId, settingsSection) => {
+    window.desktop?.onNotifyClicked((sessionId, settingsSection, bgService) => {
       if (settingsSection === 'mcp') {
         open('settings', 'mcp');
         return;
       }
       if (sessionId) void profiles.select(profileId, true, undefined, sessionId);
+      else if (bgService) open('chat');
+      if (bgService) openBgService(bgService);
     }, profileId),
   );
   useEffect(
@@ -1481,23 +1635,44 @@ export function App({
       }),
     [notifications.push, t],
   );
+  useEffect(
+    () =>
+      window.desktop?.bg?.onFailed?.(({ name, exitCode, sessionId }) => {
+        const session = sessionId
+          ? client.state.sessions.find((item) => item.id === sessionId)
+          : undefined;
+        const code = exitCode ?? 1;
+        notifications.push({
+          kind: 'failed',
+          title: t('nav:notice.bgFailed', { name }),
+          body: session
+            ? t('nav:notice.bgFailedSession', { title: session.title, code })
+            : t('nav:notice.bgFailedCode', { code }),
+          ...(sessionId ? { sessionId } : {}),
+          bgService: { deviceId: client.state.device?.id, name },
+          external: true,
+        });
+      }),
+    [client, notifications.push, t],
+  );
   const schedules = useSchedules(
     async (task, due) => {
       const { status, sessions, selectedId, device } = client.state;
-      if (
-        status !== 'connected' ||
-        rotation.working ||
-        sessions.some(
-          (session) => session.activeRun?.surface === 'terminal' && isHere(session, device),
-        )
-      )
-        return false;
+      if (status !== 'connected' || rotation.working) return false;
       let session: Session | undefined;
       if (task.target.type === 'session') {
         const { sessionId } = task.target;
         session = sessions.find((item) => item.id === sessionId);
         if (!session) throw new Error(t('session:schedule.targetGone'));
-        if (session.activeRun) return false;
+        const run = session.activeRun;
+        if (run?.surface === 'terminal')
+          return typeIntoTerminal(
+            (command) => client.request(command),
+            sessionId,
+            run,
+            taskMessage(t, task, due),
+          );
+        if (run) return false;
       } else {
         const created = await client.request({
           type: 'session.create',
@@ -1578,6 +1753,16 @@ export function App({
     setSlashOpen(false);
     await act(async () => {
       try {
+        if (terminalRun) {
+          await client.request({
+            type: 'terminal.send',
+            sessionId,
+            terminalId: terminalRun.id,
+            text,
+          });
+          setDraft(sessionId, '');
+          return;
+        }
         if (await rotation.sendAfterQuota(selected, text, scenario, true)) return;
         await client.request({
           type: mode === 'queue' && queueEnabled ? 'message.enqueue' : 'message.send',
@@ -1605,6 +1790,15 @@ export function App({
     const text = '/goal clear';
     await act(async () => {
       try {
+        if (terminalRun) {
+          await client.request({
+            type: 'terminal.send',
+            sessionId,
+            terminalId: terminalRun.id,
+            text,
+          });
+          return;
+        }
         if (await rotation.sendAfterQuota(selected, text, scenario, true)) return;
         await client.request({
           type: 'message.send',
@@ -1730,16 +1924,24 @@ export function App({
               icon: <GitFork />,
               detail:
                 session.activeRun?.surface === 'terminal'
-                  ? '请先关闭原生终端'
+                  ? session.activeRun.activity === 'idle'
+                    ? undefined
+                    : '请先关闭原生终端，或等到终端空闲后再分叉'
                   : session.activeRun
                     ? state.features.includes('running-session-fork')
                       ? '从最近已完成的一轮分叉，原任务继续运行'
                       : '升级服务端后可在运行中分叉'
                     : undefined,
+              // A terminal is copied between its turns, as a chat is once its run ended.
               disabled:
                 !idle ||
-                session.activeRun?.surface === 'terminal' ||
-                (!!session.activeRun && !state.features.includes('running-session-fork')),
+                (!!session.activeRun &&
+                  !(
+                    (session.activeRun.surface === 'terminal' &&
+                      session.activeRun.activity === 'idle') ||
+                    (session.activeRun.surface !== 'terminal' &&
+                      state.features.includes('running-session-fork'))
+                  )),
               run: () => {
                 void fork(session);
               },
@@ -2501,14 +2703,28 @@ export function App({
                   heading: t('session:project.moveHint'),
                   items: moved ? moveMenu(moved) : [],
                 }
-              : menu.kind === 'settings'
-                ? { label: t('nav:page.settings'), items: settingsMenu }
-                : menu.kind === 'update'
-                  ? { label: t('nav:page.update'), items: updates }
-                  : {
-                      label: menu.label,
-                      items: barMenus.find((item) => item.label === menu.label)?.items ?? [],
-                    };
+              : menu.kind === 'bgSession'
+                ? {
+                    label: t('files:bg.title'),
+                    items: menu.entries.map((entry) => ({
+                      label: entry.service.name,
+                      detail: singleLineCommand(entry.service.command),
+                      icon: <SquareTerminal />,
+                      run: () =>
+                        openBgService({
+                          deviceId: entry.deviceId,
+                          name: entry.service.name,
+                        }),
+                    })),
+                  }
+                : menu.kind === 'settings'
+                  ? { label: t('nav:page.settings'), items: settingsMenu }
+                  : menu.kind === 'update'
+                    ? { label: t('nav:page.update'), items: updates }
+                    : {
+                        label: menu.label,
+                        items: barMenus.find((item) => item.label === menu.label)?.items ?? [],
+                      };
   const quotaFooter =
     inBrowser && nativeMode ? (
       <QuotaSummary
@@ -2520,8 +2736,10 @@ export function App({
     ) : undefined;
   return (
     <div
-      className={`shell page-${place.page} ${sideOpen ? '' : 'side-closed'} ${selfSigned ? 'web-self-signed' : ''} ${filesOpen ? (filesPage ? 'files-page' : filesOver ? 'files-over' : 'files-open') : ''}`}
-      style={filesOpen ? ({ '--file-width': `${filesShownWidth}px` } as CSSProperties) : undefined}
+      className={`shell page-${place.page} ${sideOpen ? '' : 'side-closed'} ${selfSigned ? 'web-self-signed' : ''} ${sidePanelOpen ? (filesPage ? 'files-page' : filesOver ? 'files-over' : 'files-open') : ''}`}
+      style={
+        sidePanelOpen ? ({ '--file-width': `${filesShownWidth}px` } as CSSProperties) : undefined
+      }
       data-settings-index={place.settingsIndex || undefined}
       {...drawerSwipe}
     >
@@ -2555,8 +2773,14 @@ export function App({
         connected={connected}
         adapterName={connectionName}
         files={
-          filesAvailable
-            ? { open: filesOpen, toggle: toggleFiles, hint: hint('toggleFiles') }
+          sidePanelAvailable
+            ? {
+                open: sidePanelOpen,
+                toggle: toggleFiles,
+                hint: filesAvailable ? hint('toggleFiles') : undefined,
+                bgOnly: !filesAvailable,
+                runningCount: runningBgCount,
+              }
             : undefined
         }
       />
@@ -2731,6 +2955,10 @@ export function App({
               if (profile) void switchProfile(profile.id, !!profile.token, remote.session.id);
             }}
             openSettingsSection={(section) => open('settings', section)}
+            openBgService={(target) => {
+              if (place.page !== 'chat') open('chat');
+              openBgService(target);
+            }}
             newSession={() => {
               void newSession();
             }}
@@ -2932,7 +3160,8 @@ export function App({
               />
             )}
             <Conversation
-              openInFiles={filesAvailable ? openInFiles : undefined}
+              openInFiles={filesAvailable ? (...args) => void openInFiles(...args) : undefined}
+              hosts={hosts}
               findRequest={findRequest}
               session={selected}
               here={!!selected && onThis(selected)}
@@ -3005,6 +3234,7 @@ export function App({
                 });
               }}
               stop={stopRun}
+              continueHere={continueHere}
               holdApproval={(runId, approvalId) => {
                 void act(async () => {
                   await client.request({
@@ -3186,6 +3416,11 @@ export function App({
             )}
             {selected && (!away || remote) && (
               <Composer
+                here={
+                  state.devices.find((device) => device.id === state.device?.id) ??
+                  state.device ??
+                  undefined
+                }
                 openAccount={() => open('settings', 'account')}
                 syncInstructions={selectedSync ? () => setSyncing(selectedSync) : undefined}
                 session={selected}
@@ -3270,6 +3505,17 @@ export function App({
                 }}
                 configure={configure}
                 stop={stopRun}
+                runningBg={selectedRunningBg}
+                onOpenBg={(entries, anchor) => {
+                  if (entries.length === 1) {
+                    openBgService({
+                      deviceId: entries[0]!.deviceId,
+                      name: entries[0]!.service.name,
+                    });
+                  } else {
+                    setMenu({ kind: 'bgSession', entries, ...anchor });
+                  }
+                }}
               />
             )}
             {selected && (!away || (browser && remote)) && (
@@ -3302,8 +3548,11 @@ export function App({
               />
             )}
           </main>
-          {filesOpen && (
-            <aside className="file-column" aria-label={t('session:files.title')}>
+          {sidePanelOpen && (
+            <aside
+              className="file-column"
+              aria-label={t(!hasFiles || bgViewOpen ? 'files:bg.title' : 'session:files.title')}
+            >
               {!filesPage && (
                 <div
                   className="file-resizer"
@@ -3313,24 +3562,60 @@ export function App({
                   onPointerDown={resizeFiles}
                 />
               )}
-              <FilePanel
-                places={filesPlaces}
-                start={filesStart}
-                sessionKey={selected?.id ?? ''}
-                info={state.files}
-                layout={filesPage ? 'page' : filesShownWidth < 620 ? 'narrow' : 'wide'}
-                setPage={setFilesPage}
-                close={toggleFiles}
-                noticeKey={profileId}
-                profileId={profileId}
-                project={selected && onThis(selected) ? selected.projectPath : null}
-                request={filesRequest}
-                aliasOf={nativeLabels(state.projects, state.sessions)}
-                sessionFolders={serverFolders(selectedForFiles ?? undefined, state.files)}
-              />
+              {hasFiles ? (
+                <FilePanel
+                  places={filesPlaces}
+                  start={filesStart}
+                  sessionKey={selected?.id ?? ''}
+                  info={state.files}
+                  layout={filesPage ? 'page' : filesShownWidth < 620 ? 'narrow' : 'wide'}
+                  setPage={setFilesPage}
+                  close={toggleFiles}
+                  noticeKey={profileId}
+                  profileId={profileId}
+                  project={selected && onThis(selected) ? selected.projectPath : null}
+                  request={filesRequest}
+                  aliasOf={nativeLabels(state.projects, state.sessions)}
+                  sessionFolders={serverFolders(selectedForFiles ?? undefined, state.files)}
+                  bg={{
+                    client,
+                    devices: state.devices,
+                    sessions: state.sessions,
+                    hereId: state.device?.id,
+                    connected,
+                    open: bgViewOpen,
+                    setOpen: setBgViewOpen,
+                    runningCount: runningBgCount,
+                    request: bgRequest,
+                  }}
+                />
+              ) : (
+                <BgTasksSidePanel
+                  client={client}
+                  devices={state.devices}
+                  sessions={state.sessions}
+                  hereId={state.device?.id}
+                  connected={connected}
+                  canManage={!browser}
+                  layout={filesPage ? 'page' : filesShownWidth < 620 ? 'narrow' : 'wide'}
+                  setPage={setFilesPage}
+                  close={toggleFiles}
+                  request={bgRequest}
+                />
+              )}
             </aside>
           )}
         </>
+      )}
+      {foundOn && (
+        <Menu
+          label={t('session:files.foundOn')}
+          heading={t('session:files.foundOn')}
+          x={foundOn.x}
+          y={foundOn.y}
+          onClose={() => setFoundOn(null)}
+          items={foundOn.items}
+        />
       )}
       {menu && openMenu && (
         <Menu

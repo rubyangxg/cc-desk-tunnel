@@ -48,12 +48,15 @@
   --match-current: light-dark(#f5b95c, #a8691d);
   --match-text: light-dark(#22262e, #ffffff);
   --backdrop: light-dark(#232d3a52, #00000099);
+  --radius-xs: 4px;
   --radius-s: 8px;
   --radius: 12px;
   --radius-l: 20px;
   --shadow:
     0 10px 32px light-dark(#1b253324, #00000080), 0 1px 3px light-dark(#1b253314, #0000004d);
   --bar: 40px;
+  --font-mono:
+    Consolas, 'Cascadia Mono', 'Cascadia Code', 'SF Mono', Menlo, ui-monospace, monospace;
   font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
   font-size: 14px;
   color: var(--text);
@@ -601,7 +604,7 @@ a {
 pre,
 code,
 .empty-project {
-  font-family: Consolas, 'Cascadia Code', monospace;
+  font-family: var(--font-mono);
 }
 input {
   width: 100%;
@@ -1843,6 +1846,11 @@ dialog:has(.release-notes) {
   height: 16px;
   color: var(--muted);
 }
+.menu .menu-icon-spacer {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
 .menu button.danger > svg {
   color: inherit;
 }
@@ -2537,6 +2545,16 @@ dialog:has(.picture-view) {
   padding: 2px 4px;
   font-size: 12px;
 }
+/* A path written as code is a link: the code keeps its ground and takes the link's colour, underlined when pointed at. */
+.message-content a > code {
+  color: inherit;
+}
+.message-content a:has(> code:only-child) {
+  text-decoration: none;
+}
+.message-content a:has(> code:only-child):hover {
+  text-decoration: underline;
+}
 .message-content table {
   display: block;
   max-width: 100%;
@@ -3168,6 +3186,18 @@ details[open] > summary > .fold-chevron {
 .run-indicator .running-dot {
   margin-top: 0;
 }
+.terminal-held {
+  flex-wrap: wrap;
+}
+.terminal-held-state {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.terminal-held .button {
+  min-height: 28px;
+  padding: 3px 12px;
+  font-size: 12px;
+}
 .background-tasks {
   display: grid;
   justify-items: start;
@@ -3294,6 +3324,27 @@ details[open] > summary > .fold-chevron {
 }
 .composer-context .chip {
   min-width: 0;
+}
+.composer-context .bg-session-chip {
+  gap: 5px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.composer-context .bg-session-chip svg {
+  width: 13.5px;
+  height: 13.5px;
+  color: var(--ok);
+}
+.composer-context .bg-session-chip .bg-status-dot.running {
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+}
+.composer-context .bg-session-chip span:last-child {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .composer {
   position: relative;
@@ -5555,7 +5606,8 @@ button.chip.planning:hover:not(:disabled) {
 }
 .web-self-signed > .rail,
 .web-self-signed > .sidebar,
-.web-self-signed > .workspace {
+.web-self-signed > .workspace,
+.web-self-signed > .file-column {
   grid-row: 3;
 }
 .web-row-actions {

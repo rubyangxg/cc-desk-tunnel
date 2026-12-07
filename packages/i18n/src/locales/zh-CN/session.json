@@ -3,7 +3,12 @@
     "working": "终端运行中",
     "waiting": "终端等你确认",
     "open": "终端打开中",
-    "follow": "{{state}} · 进展随后显示在这里，关闭终端后可以在这里接着聊"
+    "held": "{{holder}} · {{state}}",
+    "continue": "接着聊",
+    "continueTitle": "在这里接着聊？",
+    "continueClose": "“{{holder}}”上的终端将关闭。",
+    "continueCloseAnywhere": "终端将关闭。",
+    "continueCut": "当前这一轮会中断。"
   },
   "run": {
     "quiet": "仍在运行 · 已 {{n}} 分钟没有新输出",
@@ -155,21 +160,20 @@
     "waiting": "等待批准"
   },
   "link": {
-    "webHint": "单击确认后打开 · {{key}} + 单击直接打开 · 右键可复制地址",
-    "elsewhereHint": "{{reason}}右键可复制路径。",
-    "pathHint": "点击打开 · 右键查看更多操作",
     "leaveTitle": "打开外部链接",
     "leaveMail": "将用邮件程序打开：",
     "leaveWeb": "将在浏览器中打开：",
     "open": "打开",
     "showInFiles": "在文件面板显示",
     "elsewhere": {
-      "share": "这是网络共享上的路径，不直接打开。",
-      "partial": "这个路径不完整，没法确定在哪里。",
-      "server": "这是服务端上的路径，本机没有这个文件。",
-      "windows": "这是 Windows 上的路径，不在这个会话的电脑上。",
-      "browser": "在浏览器里打不开电脑上的文件。",
-      "away": "这个会话的项目在另一台电脑上。"
+      "share": "网络共享上的路径",
+      "partial": "路径不完整",
+      "server": "在服务端上",
+      "windows": "不在会话的电脑上",
+      "browser": "浏览器里打不开",
+      "away": "在会话的电脑上",
+      "other": "在“{{name}}”上",
+      "offline": "{{name}} 不在线"
     },
     "openFailed": "没能打开这个链接。",
     "openLink": "打开链接",
@@ -264,6 +268,7 @@
     "progress": "任务 {{done}}/{{count}}"
   },
   "composer": {
+    "fileOn": "（在电脑“{{name}}”上）",
     "message": "消息",
     "remove": "移除",
     "compact": "压缩上下文",
@@ -273,7 +278,8 @@
     "project": "会话所在的项目",
     "plain": "普通会话",
     "branch": "项目当前所在的 git 分支",
-    "inTerminal": "会话在终端中打开，关闭终端后可以在这里接着聊",
+    "toTerminal": "发到终端",
+    "terminalWaiting": "终端在等确认",
     "placeholder": "随心输入…",
     "addFiles": "添加文件：把文件的路径放进消息",
     "stop": "停止运行",
@@ -285,7 +291,8 @@
     "syncDetail": "让服务器上的 Claude Code 读到项目的 CLAUDE.md、skills",
     "queue": "排队发送",
     "queueHint": "排队发送（Enter）",
-    "sendHint": "直接发送（Ctrl+Enter）"
+    "sendHint": "直接发送（Ctrl+Enter）",
+    "bgRunning_other": "{{count}} 个后台任务运行中"
   },
   "picture": {
     "title": "图片",
@@ -460,6 +467,7 @@
   },
   "files": {
     "offline": "这个路径所在的电脑现在不在线，文件面板打不开它。",
+    "foundOn": "这个路径在几台电脑上都有",
     "title": "文件",
     "resize": "调整文件面板宽度"
   },

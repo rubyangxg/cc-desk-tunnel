@@ -88,6 +88,22 @@ export async function settled(page: Page) {
 // Personal desktop keeps the original root-profile launcher.
 export const connectionArgs = (profile: string, _fresh = false) => [`--user-data-dir=${profile}`];
 
+// Personal architecture signs in inside the first window; there is no second connection window.
+export async function connectionWindow(application: ElectronApplication) {
+  const page = await signInWindow(application);
+  await login(page);
+  return page;
+}
+// The processes of the program on `profile` that it started by itself, outside Playwright. Ended here.
+export function endStrays(profile: string) {
+  if (process.platform !== 'win32') return;
+  const pattern = `*--user-data-dir=${profile}*`.replaceAll("'", "''");
+  execFileSync('powershell.exe', [
+    '-NoProfile',
+    '-Command',
+    `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '${pattern}' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+  ]);
+}
 // Personal architecture has no separate launcher window; the login page is the first window.
 export async function signInWindow(application: ElectronApplication) {
   const page = await application.firstWindow();

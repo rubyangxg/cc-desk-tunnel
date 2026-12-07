@@ -64,6 +64,10 @@
     "openWith": "Open the file panel ({{hint}})",
     "closeWith": "Close the file panel ({{hint}})"
   },
+  "bg": {
+    "open": "Background tasks",
+    "close": "Close background tasks"
+  },
   "notice": {
     "kind": {
       "done": "Done",
@@ -79,10 +83,14 @@
     "clear": "Clear",
     "none": "No notifications",
     "taskDone": "Task done",
+    "terminalWaiting": "Terminal waiting for you",
     "question": "Claude has a question for you",
     "approval": "Waiting for approval",
     "taskFailed": "Task failed",
     "mcpFailed": "MCP “{{name}}” failed",
+    "bgFailed": "Background service “{{name}}” exited",
+    "bgFailedCode": "Exit code {{code}}",
+    "bgFailedSession": "{{title}} · exit code {{code}}",
     "failedBody": "{{title}}: {{error}}",
     "disconnected": "Connection lost",
     "scheduleNotSent": "Scheduled task not sent",
