@@ -46,11 +46,27 @@ const { promisify } = require('node:util');
 // so transient network drops never tear down stateful MCP upstreams.
 let mcpLease = null;
 let mcpIpcController = null;
+const bgManagers = new Map();
+let mainWindow;
+function runningBgCount() {
+  let count = 0;
+  for (const manager of bgManagers.values()) count += manager.runningCount?.() ?? 0;
+  return count;
+}
+function notifyBgFailed(info) {
+  const window = shownWindow();
+  if (window && !window.isDestroyed()) window.webContents.send('bg:failed', info);
+}
 async function releaseMcpHub() {
   const lease = mcpLease;
   mcpLease = null;
   mcpIpcController?.syncHub();
   await lease?.release();
+}
+async function closeBgManager() {
+  const managers = [...bgManagers.values()];
+  bgManagers.clear();
+  await Promise.all(managers.map((manager) => manager?.close?.() ?? Promise.resolve()));
 }
 const connections = require('./connections.cjs');
 const sharedDocument = require('./shared-document.cjs');
@@ -185,14 +201,14 @@ handle('document:import', async (event) => {
     : sharedDocument.importFile(result.filePaths[0]);
 });
 // A picture that is only on the clipboard has no file Claude could be pointed at. It is written into the
-// profile, from where Claude reads it like any other attached file; a week later it is removed at start.
+// profile, from where Claude reads it like any other attached file; a week later it is removed at start. The types
+// are those Claude Code's Read takes as pictures; `ccdt acp` saves the pictures of a prompt the same way (acp.mjs).
 const pastedDirectory = () => path.join(app.getPath('userData'), 'pasted');
 const pictureTypes = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
   'image/gif': 'gif',
   'image/webp': 'webp',
-  'image/bmp': 'bmp',
 };
 handle('image:save', async (_event, type, bytes) => {
   const extension = pictureTypes[String(type)];
@@ -627,9 +643,11 @@ handle('proxy:connect', async (event, config) => {
   if (!config || typeof config.url !== 'string' || typeof config.fingerprint !== 'string')
     throw new Error('Invalid proxy configuration');
   const profileId = String(config.profileId ?? 'default');
-  const { openProxyBridge, mcpHub: mcpHubModule } = await import(
-    pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href
-  );
+  const {
+    openProxyBridge,
+    mcpHub: mcpHubModule,
+    BgServiceManager,
+  } = await import(pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href);
   const vendor =
     process.env.PROXY_VENDOR_DIR ??
     (app.isPackaged
@@ -638,6 +656,34 @@ handle('proxy:connect', async (event, config) => {
   const openssh = process.env.PROXY_OPENSSH_DIR ?? path.join(vendor, 'openssh');
   const id = connectionId;
   const powershell = app.isPackaged ? path.join(vendor, 'pwsh/pwsh.exe') : 'pwsh.exe';
+  const scriptDirectory = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked/electron')
+    : undefined;
+  const ensureBgManager = (serviceUrl) => {
+    if (quitting) return undefined;
+    const key = String(serviceUrl || 'default');
+    let manager = bgManagers.get(key);
+    if (!manager) {
+      manager = new BgServiceManager({
+        baseDir: base,
+        serviceUrl,
+        binaries: {
+          powershell,
+          scriptDirectory,
+          environment: {
+            CC_DESK_TUNNEL_SCHEDULES: schedulesPath(config.profileId),
+          },
+        },
+        allowStart: () => readComputer().allowBackgroundServices !== false,
+      });
+      manager.onUnexpectedExit((info) => notifyBgFailed(info));
+      void manager.init().catch((error) => {
+        log(`Background service initialization failed: ${error.message}`);
+      });
+      bgManagers.set(key, manager);
+    }
+    return manager;
+  };
   const rules = await forwardRules();
   const connection = await bridges.connect(
     profileId,
@@ -647,9 +693,7 @@ handle('proxy:connect', async (event, config) => {
         {
           openssh,
           powershell,
-          scriptDirectory: app.isPackaged
-            ? path.join(process.resourcesPath, 'app.asar.unpacked/electron')
-            : undefined,
+          scriptDirectory,
           // Where Claude finds the scheduled tasks to edit; the service names the variable, not the path.
           environment: {
             CC_DESK_TUNNEL_SCHEDULES: schedulesPath(config.profileId),
@@ -675,6 +719,8 @@ handle('proxy:connect', async (event, config) => {
               return mcpLease.hub;
             },
           },
+          // Background services owned by this desktop process across transient network drops and server restarts.
+          bg: { getManager: ensureBgManager },
           // This window asks the user about the forwards Claude requests.
           forwardConsent: true,
           carrying: (on) => {
@@ -943,6 +989,12 @@ handle('translation:translate', (_event, text) =>
       })
     );
   }),
+);
+handle('bg:confirmLeave', (event) =>
+  allowQuitWithBackgroundServices(
+    BrowserWindow.fromWebContents(event.sender),
+    t('desktop:bg.leaveConfirm'),
+  ),
 );
 // Replaces a file whole through a flushed temporary file, so a crash or power loss in the middle of a write
 // leaves the previous content in place.
@@ -1241,13 +1293,29 @@ handle('connections:remove', (_event, id) => {
   return listed();
 });
 handle('app:quit', (_event, all) => {
-  if (all === true) dismissOthers();
-  app.quit();
+  void (async () => {
+    if (!(await allowQuitWithBackgroundServices(shownWindow()))) return;
+    if (all === true) dismissOthers();
+    quitConfirmed = true;
+    app.quit();
+  })();
 });
 let refreshTray = () => {};
-handle('window:settings', () => ({ closeToTray: readComputer().closeToTray !== false }));
+handle('window:settings', () => {
+  const saved = readComputer();
+  return {
+    closeToTray: saved.closeToTray !== false,
+    allowBackgroundServices: saved.allowBackgroundServices !== false,
+  };
+});
 handle('window:settings:set', (_event, values) => {
-  writeComputer({ closeToTray: values?.closeToTray !== false });
+  const next = {};
+  if (values && typeof values === 'object') {
+    if ('closeToTray' in values) next.closeToTray = values.closeToTray !== false;
+    if ('allowBackgroundServices' in values)
+      next.allowBackgroundServices = values.allowBackgroundServices !== false;
+  }
+  if (Object.keys(next).length) writeComputer(next);
   refreshTray();
 });
 // What the user should know while the window is not in front goes through the system's own notifications.
@@ -1275,6 +1343,12 @@ handle('notify:show', (event, notice) => {
         notice?.sessionId ? String(notice.sessionId) : null,
         notice?.profileId ?? 'default',
         notice?.settingsSection ? String(notice.settingsSection) : null,
+        notice?.bgService && typeof notice.bgService.name === 'string'
+          ? {
+              ...(notice.bgService.deviceId ? { deviceId: String(notice.bgService.deviceId) } : {}),
+              name: String(notice.bgService.name),
+            }
+          : null,
       );
   });
   toast.show();
@@ -1299,16 +1373,19 @@ const updater = require('./desktop-updater.cjs').applicationUpdater({
 handle('update:cancel', (_event, _profileId = 'default') => {
   updater.cancel();
 });
-handle('update:install', (event, version, profileId = 'default') =>
-  updater.install(version, {
+handle('update:install', async (event, version, profileId = 'default') => {
+  if (!(await allowQuitWithBackgroundServices(BrowserWindow.fromWebContents(event.sender)))) {
+    return { cancelled: true };
+  }
+  return updater.install(version, {
     bridge: bridges.last.get(String(profileId)),
     report(step) {
       if (event.sender.isDestroyed()) return;
       if (step.reason !== undefined) step = { ...step, reason: words.say(step.reason) };
       event.sender.send('update:progress', { profileId: String(profileId), ...step });
     },
-  }),
-);
+  });
+});
 ipcMain.on('update:ready', (event) => {
   if (BrowserWindow.fromWebContents(event.sender)) updater.onRendererReady?.();
 });
@@ -1359,7 +1436,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
     callback(false),
   );
-  const window = new BrowserWindow({
+  const window = (mainWindow = new BrowserWindow({
     width: 1240,
     height: 850,
     minWidth: 380,
@@ -1384,7 +1461,7 @@ app.whenReady().then(async () => {
       // Only a build run from the source tree offers the login page's simulation mode.
       additionalArguments: app.isPackaged ? [] : ['--cc-desk-tunnel-dev'],
     },
-  });
+  }));
   // See file-links.cjs. Nothing but a picture of the right size is served, and nothing is kept.
   protocol.handle('local-image', async (request) => {
     const picture = fileLinks.pictureOf(request.url);
@@ -1447,7 +1524,7 @@ app.whenReady().then(async () => {
           },
         },
         { type: 'separator' },
-        { label: t('desktop:tray.quit'), click: () => app.quit() },
+        { label: t('desktop:tray.quit'), click: () => void confirmAndQuit() },
       ]),
     );
   tray.on('click', showWindow);
@@ -1461,7 +1538,13 @@ app.whenReady().then(async () => {
   renamed();
   refreshTray = buildMenu;
   window.on('close', (event) => {
-    if (quitting || !closeToTray()) return;
+    if (quitting) return;
+    if (!quitConfirmed && runningBgCount() > 0) {
+      event.preventDefault();
+      void confirmAndQuit(window);
+      return;
+    }
+    if (!closeToTray()) return;
     event.preventDefault();
     window.hide();
     if (!readComputer().trayHintShown) {
@@ -1477,16 +1560,71 @@ app.whenReady().then(async () => {
 });
 let quitting = false;
 let exiting = false;
+let quitConfirmed = false;
+let confirmingQuit = null;
+function shownWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  return BrowserWindow.getAllWindows()[0];
+}
+async function allowQuitWithBackgroundServices(
+  parentWindow = shownWindow(),
+  confirmLabel = t('desktop:bg.quitConfirm'),
+) {
+  if (quitConfirmed || runningBgCount() === 0) return true;
+  if (confirmingQuit) return confirmingQuit;
+  confirmingQuit = (async () => {
+    const count = runningBgCount();
+    if (count === 0) return true;
+    const targetWindow =
+      parentWindow && !parentWindow.isDestroyed() && parentWindow.isVisible()
+        ? parentWindow
+        : undefined;
+    const options = {
+      type: 'warning',
+      buttons: [confirmLabel, t('common:cancel')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+      message: t('desktop:bg.quitQuestion', { count }),
+    };
+    const { response } = targetWindow
+      ? await dialog.showMessageBox(targetWindow, options)
+      : await dialog.showMessageBox(options);
+    if (response === 0) {
+      quitConfirmed = true;
+      return true;
+    }
+    return false;
+  })().finally(() => {
+    confirmingQuit = null;
+  });
+  return confirmingQuit;
+}
+async function confirmAndQuit(parentWindow = shownWindow()) {
+  if (await allowQuitWithBackgroundServices(parentWindow)) {
+    app.quit();
+    return true;
+  }
+  return false;
+}
 app.on('before-quit', (event) => {
+  if (!quitConfirmed && runningBgCount() > 0) {
+    event.preventDefault();
+    void confirmAndQuit();
+    return;
+  }
   quitting = true;
+  if (connectionId) connections.mark(base, connectionId, false);
   mcpIpcController?.dispose();
-  if (exiting || !bridges.generations.size) return;
+  if (exiting || (!bridges.generations.size && !mcpLease && bgManagers.size === 0)) return;
   event.preventDefault();
   exiting = true;
   panelFiles.closeAll();
   Promise.resolve(bridges.close())
     .catch(() => {})
     .then(() => releaseMcpHub())
+    .catch(() => {})
+    .then(() => closeBgManager())
     .catch(() => {})
     .finally(() => app.quit());
 });

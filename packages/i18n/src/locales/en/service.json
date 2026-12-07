@@ -30,6 +30,7 @@
   },
   "capacity_one": "The service runs at most {{count}} run or terminal at a time (estimated from the server’s memory; set PROXY_MAX_RUNS to change it). Try again when other work has finished.",
   "capacity_other": "The server runs at most {{count}} runs or terminals at a time (estimated from the server’s memory; set PROXY_MAX_RUNS to change it). Try again when other work has finished.",
+  "memory": "The server has only {{free}} MB of memory left, not enough for another Claude Code. Try again when other work has finished.",
   "simulation": {
     "noAccount": "The offline simulation has no native account.",
     "noAccountState": "The offline simulation has no native account state.",
@@ -62,7 +63,8 @@
   },
   "terminal": {
     "ended": "The terminal has ended.",
-    "notOwner": "The terminal belongs to another connection.",
+    "waiting": "The terminal is waiting for a choice; make it there first.",
+    "unready": "The terminal is not at an empty prompt (a menu is open, or something is typed), so it was not sent.",
     "endedOrNotOwner": "The terminal has ended or belongs to another connection.",
     "busy": "End this session’s run or session changes before opening a terminal.",
     "startFailed": "The terminal failed to start. Check the Linux PTY component and the CLI."
@@ -70,11 +72,12 @@
   "session": {
     "manageRunActive": "End the current run before managing the session.",
     "updateFailed": "The native session could not be updated; the proxy’s record is kept. Check the native storage and its permissions.",
+    "forkRunActive": "End the current run before forking the session.",
     "forkFailed": "The native session could not be forked; no new session was created. That point may not be in the native record.",
     "moveRunActive": "End the current run before moving the session to another computer.",
     "compactNoContext": "Start a native session before compacting its context.",
     "updating": "The session is being updated. Try again shortly.",
-    "inCcdt": "This session is open in ccdt. Exit that terminal before working on it here.",
+    "inCcdt": "This session is open in a ccdt terminal: take it over or close that terminal first.",
     "notFound": "The session does not exist.",
     "deleteRunActive": "Stop the run before deleting the session.",
     "modeRunActive": "End the current run before changing the approval mode.",
@@ -224,6 +227,14 @@
       "min": "“{{title}}” can’t be less than {{min, number}}.",
       "max": "“{{title}}” can’t be more than {{max, number}}."
     }
+  },
+  "bg": {
+    "notFound": "No background service named “{{name}}”.",
+    "stillRunning": "Background service “{{name}}” is still running; stop it first.",
+    "alreadyRunning": "Background service “{{name}}” is already running.",
+    "limitReached": "Too many background services running on that computer.",
+    "timeout": "That computer didn’t answer in time.",
+    "failed": "Operation failed."
   },
   "certificate": {
     "noDomain": "Enter the access domain first.",

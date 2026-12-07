@@ -37,6 +37,7 @@ import { readNativeSettings, settingsPath } from './native-settings.ts';
 import { questionTally } from './question.ts';
 import { removalAsk } from './removal-hook.ts';
 import { countdownOff } from './approval-countdown.ts';
+import { children, expendable } from './memory.ts';
 import { failedInjectedMcps } from './mcp.ts';
 
 // Whether the native session is on record once a run or a terminal let it go, for the clients to offer compacting it.
@@ -393,6 +394,8 @@ export async function runClaude(
   // The calls the service has the CLI ask about: removals on the user's computers (see removal-check.ts).
   const guarded = new Set<string>();
   const untimed = countdownOff({ ...process.env, ...options.environment });
+  // query() starts the CLI before it returns: the one new child is it.
+  const started = children();
   try {
     session = query({
       prompt: run.input.stream(),
@@ -523,6 +526,7 @@ export async function runClaude(
         },
       },
     });
+    for (const pid of children()) if (!started.has(pid)) expendable(pid);
     const initialized = await session.initializationResult();
     const messages = session[Symbol.asyncIterator]();
     if (

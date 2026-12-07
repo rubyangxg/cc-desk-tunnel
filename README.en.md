@@ -35,6 +35,25 @@ Terminal client `ccdt`: the official Claude Code in your own terminal, sharing s
 
 ![In ccdt, Claude Code creates and runs a PowerShell script in a local project directory](docs/images/ccdt-session.png)
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/preview-files.png" alt="File panel: switch between this computer, the server and other online computers in one panel, browsing and previewing a script on build-server"></td>
+    <td width="50%"><img src="docs/images/preview-mobile.png" alt="Phone browser: the session list with other devices on the left, a session waiting for approval on the right"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>📂 File panel</b><br><sub>Files of this computer, the server and every online computer: browse, view in tabs, copy between them</sub></td>
+    <td align="center"><b>📱 Browser and phone</b><br><sub>Optional: follow progress, approve, add instructions</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/preview-schedule.png" alt="Scheduled tasks: a list of tasks such as a daily check and a weekly report draft, and the form to edit one"></td>
+    <td width="50%"><img src="docs/images/ccdt-session.png" alt="Terminal client ccdt: the official Claude Code in your own terminal, creating and running a script in a local project"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>⏰ Scheduled tasks</b><br><sub>Send a prepared prompt to a session at a set time; Claude can set these up for you</sub></td>
+    <td align="center"><b>⌨️ Terminal client ccdt</b><br><sub>The official Claude Code terminal interface, sharing sessions with the desktop client</sub></td>
+  </tr>
+</table>
+
 ## How it works
 
 ```text
@@ -60,13 +79,14 @@ This repository publishes all of its own client, server, build and deployment so
 
 | | |
 | --- | --- |
-| 🖥️ **Several computers** | Projects and sessions of every computer in one list, offline ones included; start a session on another online computer or move one there; a session reaches your other online computers by name; `ccdt online` keeps a machine without a desktop online; forward a service on a computer (such as a dev server) for Claude on the server to use |
+| 🖥️ **Several computers** | Projects and sessions of every computer in one list, offline ones included; start a session on another online computer or move one there; a session reaches your other online computers by name; `ccdt online` keeps a machine without a desktop online; forward a service on a computer (such as a dev server) for Claude on the server to use; MCP servers configured on a computer serve that computer’s sessions |
+| 🔁 **Background services** | Claude hands dev servers, watchers and other long-running processes to the client on a computer, which keeps them running across reconnects and server restarts; logs, stop and restart in the side panel |
 | 🗂️ **Projects and sessions** | Projects are registered on the server and shared by every client; rename or remove them; create, search, fork, export to Markdown; edit and resend any of your own messages |
 | 💬 **The conversation** | Streaming replies, thinking summaries, tool calls with their input and results; add messages during a run, stop at any time; plans shown as documents you can edit before they run |
 | 🎛️ **Native controls** | Model, reasoning effort, approval mode, context usage and manual compaction, common Claude Code settings; open the current session in `ccdt` with one click |
-| ⌨️ **Terminal client** | `ccdt` opens the official Claude Code in your own terminal, sharing sessions, context and usage statistics with the desktop client; it uses less of the 5-hour quota (see [Your account](docs/account.en.md)) |
+| ⌨️ **Terminal client** | `ccdt` opens the official Claude Code in your own terminal, sharing sessions, context and usage statistics with the desktop client, and a session open in a terminal can be messaged or taken over from any client; it uses less of the 5-hour quota (see [Your account](docs/account.en.md)) |
 | 🤖 **Working with other agents** | Other agents and scripts hand out and follow tasks and answer approvals through `ccdt -p`, editors connect through `ccdt acp`; Claude can also run command-line agents on your computers |
-| 📂 **File panel** | Browse the files of this computer, the server and other online computers: preview, upload and download, copy and paste between them |
+| 📂 **File panel** | Browse the files of this computer, the server and other online computers: view them in tabs (line numbers, syntax highlighting, search), upload and download, copy and paste between them; click a file path in a reply to open it here |
 | 📱 **Browser and phone** | Optional: work on sessions of online computers, start sessions in their existing projects, or start plain sessions that run on the server; install it as an app on a phone; adds no port or container |
 | 📊 **Account and usage** | Sign the server's Claude account in or out from the client; see quota, reset times and usage statistics; compact automatically before the prompt cache expires |
 | ⏰ **Scheduled tasks** | The client sends a prepared prompt to a session, or a new one, at a set time; Claude can set these up for you |

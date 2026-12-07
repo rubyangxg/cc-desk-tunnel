@@ -2,14 +2,23 @@ import { z } from 'zod';
 import { webCommandSchemas, webSettingsStateSchema, webTotpSetupSchema } from './web.ts';
 import { webCertificateStateSchema } from './web-certificate.ts';
 import { pluginCommandSchemas, pluginMessageSchemas } from './plugins.ts';
+import {
+  MAX_BG_SERVICES,
+  bgCommandSchemas,
+  bgMessageSchemas,
+  bgServiceSummarySchema,
+} from './bg.ts';
 import { phraseSchema, wordsSchema } from './phrase.ts';
 export * from './phrase.ts';
 export * from './web.ts';
 export * from './web-certificate.ts';
 export * from './plugins.ts';
+export * from './bg.ts';
 export * from './tasks.ts';
+export * from './pictures.ts';
+export * from './hosts.ts';
 
-export const PROTOCOL_VERSION = 32;
+export const PROTOCOL_VERSION = 33;
 // The release each protocol version began with, from 0.2.4 on: a client newer than its service signs in with
 // the service's number to have it upgrade (see the README). A new number adds its line here.
 export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
@@ -37,6 +46,7 @@ export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
   '0.3.22': 30,
   '0.3.23': 31,
   '0.3.25': 32,
+  '0.3.26': 33,
   // The personal fork kept protocol 17 through 0.4.9, then followed its own 0.4.x bumps.
   '0.4.10': 18,
   '0.4.11': 19,
@@ -398,6 +408,8 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
     surface: z.enum(['chat', 'terminal']).optional(),
     waiting: waitingSchema.optional(),
     activity: terminalActivitySchema.optional(),
+    // The computer whose ccdt shows the terminal, by its name.
+    holder: z.string().optional(),
     reason: wordsSchema.optional(),
   }),
   z.object({ type: z.literal('text.delta'), messageId: id, text: z.string() }),
@@ -723,6 +735,7 @@ export const sessionSchema = z.object({
       surface: z.enum(['chat', 'terminal']).optional(),
       waiting: waitingSchema.optional(),
       activity: terminalActivitySchema.optional(),
+      holder: z.string().optional(),
     })
     .nullable(),
 });
@@ -791,6 +804,7 @@ const request = { requestId: id };
 export const commandSchema = z.discriminatedUnion('type', [
   ...webCommandSchemas,
   ...pluginCommandSchemas,
+  ...bgCommandSchemas,
   z
     .object({
       type: z.literal('session.create.remote'),
@@ -1115,12 +1129,25 @@ export const commandSchema = z.discriminatedUnion('type', [
       // Sent by ccdt before 0.3.10, when a terminal could also be one apart from the session's conversation. Every
       // terminal continues it now, and what it adds is recorded in the session; the field is let through, unread.
       continueSession: z.boolean().optional(),
+      // The terminal shown before the connection was lost: shown again, and none opened in its place once it ended.
+      terminalId: id.optional(),
       cols: z.number().int().min(20).max(400),
       rows: z.number().int().min(5).max(160),
     })
     .strict(),
   z
     .object({ type: z.literal('terminal.close'), ...request, sessionId: id, terminalId: id })
+    .strict(),
+  // A message for the CLI of the terminal holding the session, from a window that does not show it: entered there as a
+  // person at it would, and sent.
+  z
+    .object({
+      type: z.literal('terminal.send'),
+      ...request,
+      sessionId: id,
+      terminalId: id,
+      text: z.string().trim().min(1).max(16000),
+    })
     .strict(),
   z
     .object({
@@ -1430,10 +1457,22 @@ const readyMessageSchema = z.object({
     .optional(),
   browser: z.object({ sessionId: id, serverDeviceId: id, selfSigned: z.boolean() }).optional(),
 });
+
+// Another connection that took a terminal or ended it: the computer it is from by its name, or a browser.
+export const terminalActorSchema = z.object({
+  name: z.string(),
+  browser: z.boolean().optional(),
+});
+export type TerminalActor = z.infer<typeof terminalActorSchema>;
+
+export const sessionNoticeSchema = z.enum(['done', 'waiting']);
+export type SessionNotice = z.infer<typeof sessionNoticeSchema>;
+
 export const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pool.state'), ...serverPoolStateSchema.shape }),
   ...pluginMessageSchemas,
   readyMessageSchema,
+  ...bgMessageSchemas,
   z.object({
     type: z.literal('session.history.part'),
     requestId: id,
@@ -1476,6 +1515,10 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
     data: z.string().max(32768),
   }),
   z.object({ type: z.literal('session.updated'), session: sessionSchema }),
+  // What the service alone sees of a session that the user is to be told of: the Claude of a `ccdt` terminal has said
+  // what it had to (`done`), or the terminal waits for a choice (`waiting`). It is not sent while that terminal is in
+  // front of the user or a window shows the session (`presence`), nor for a muted session.
+  z.object({ type: z.literal('session.notice'), sessionId: id, kind: sessionNoticeSchema }),
   z.object({ type: z.literal('session.deleted'), sessionId: id }),
   // The plan quota as the service now holds it, sent to every connection whenever it changes.
   z.object({ type: z.literal('quota'), ...accountQuotaSchema.shape }),
@@ -1525,13 +1568,14 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
     firstRecordAt: timestamp.nullable(),
   }),
   z.object({ type: z.literal('terminal.opened'), sessionId: id, terminalId: id }),
-  // The terminal is no longer shown here and goes on running: another connection shows it (`taken`), or this one
-  // left its output unacknowledged for 30 s (`stalled`) and may open it again.
+  // The terminal is no longer shown here and goes on running: another connection shows it (`taken`, `by` it), or
+  // this one left its output unacknowledged for 30 s (`stalled`) and may open it again.
   z.object({
     type: z.literal('terminal.detached'),
     sessionId: id,
     terminalId: id,
     reason: z.enum(['taken', 'stalled']),
+    by: terminalActorSchema.optional(),
   }),
   z.object({
     type: z.literal('terminal.data'),
@@ -1540,11 +1584,13 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
     data: z.string(),
     bytes: z.number().int().positive(),
   }),
+  // `by` another connection, when it was not this one's or its CLI's own end.
   z.object({
     type: z.literal('terminal.closed'),
     sessionId: id,
     terminalId: id,
     exitCode: z.number().int().nullable(),
+    by: terminalActorSchema.optional(),
   }),
   // Every version must keep reading this frame: with code `version_mismatch` it is how a client of another
   // protocol version learns the service's version and the installer it may fetch.
@@ -1584,6 +1630,8 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
         shell: deviceShellSchema.optional(),
         // Enabled local MCP servers reported by this computer, wire-safe summaries with server-assigned `ccName`.
         mcps: z.array(deviceMcpSummarySchema).max(MAX_MCP_SERVERS).optional(),
+        // Background services held by the client on this computer (running and retained exited/stopped records).
+        bg: z.array(bgServiceSummarySchema).max(MAX_BG_SERVICES).optional(),
       }),
     ),
   }),

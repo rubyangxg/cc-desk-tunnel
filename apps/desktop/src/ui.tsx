@@ -101,12 +101,14 @@ export function IconButton({
   children,
   disabled = false,
   className = '',
+  'aria-pressed': ariaPressed,
 }: {
   title: string;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
   disabled?: boolean;
   className?: string;
+  'aria-pressed'?: boolean;
 }) {
   return (
     <button
@@ -114,6 +116,7 @@ export function IconButton({
       type="button"
       title={title}
       aria-label={title}
+      aria-pressed={ariaPressed}
       onClick={onClick}
       disabled={disabled}
     >
@@ -265,7 +268,7 @@ export function Menu({
       }}
     >
       {heading && <p className="menu-heading">{heading}</p>}
-      {items.map((item) => (
+      {items.map((item, _index, all) => (
         <Fragment key={item.label}>
           {item.separated && <hr />}
           <button
@@ -280,7 +283,10 @@ export function Menu({
               item.run();
             }}
           >
-            {item.icon}
+            {item.icon ??
+              (all.some((entry) => entry.icon) ? (
+                <span className="menu-icon-spacer" aria-hidden="true" />
+              ) : null)}
             <span className="menu-label">
               {item.label}
               {item.detail && <small>{item.detail}</small>}

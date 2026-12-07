@@ -3,7 +3,12 @@
     "working": "Terminal running",
     "waiting": "Terminal waiting for you",
     "open": "Terminal open",
-    "follow": "{{state}} · progress shows here as it goes; once the terminal is closed, carry on here"
+    "held": "{{holder}} · {{state}}",
+    "continue": "Continue here",
+    "continueTitle": "Continue here?",
+    "continueClose": "The terminal on {{holder}} will close.",
+    "continueCloseAnywhere": "The terminal will close.",
+    "continueCut": "The turn under way will be cut short."
   },
   "run": {
     "quiet": "Still running · no new output for {{n}} min",
@@ -163,21 +168,20 @@
     "waiting": "Awaiting approval"
   },
   "link": {
-    "webHint": "Click to confirm and open · {{key}} + click opens at once · right-click to copy the address",
-    "elsewhereHint": "{{reason}} Right-click to copy the path.",
-    "pathHint": "Click to open · right-click for more",
     "leaveTitle": "Open an external link",
     "leaveMail": "Opens in your mail app:",
     "leaveWeb": "Opens in your browser:",
     "open": "Open",
     "showInFiles": "Show in file panel",
     "elsewhere": {
-      "share": "This path is on a network share, so it isn’t opened directly.",
-      "partial": "This path isn’t complete, so where it leads can’t be told.",
-      "server": "This path is on the server; this computer doesn’t have the file.",
-      "windows": "This is a Windows path, not on this session’s computer.",
-      "browser": "A browser can’t open files on a computer.",
-      "away": "This session’s project is on another computer."
+      "share": "On a network share",
+      "partial": "Incomplete path",
+      "server": "On the server",
+      "windows": "Not on the session’s computer",
+      "browser": "Can’t open in a browser",
+      "away": "On the session’s computer",
+      "other": "On “{{name}}”",
+      "offline": "{{name}} isn’t online"
     },
     "openFailed": "Couldn’t open this link.",
     "openLink": "Open link",
@@ -275,6 +279,7 @@
     "progress": "Tasks {{done}}/{{count}}"
   },
   "composer": {
+    "fileOn": " (on the computer “{{name}}”)",
     "message": "Message",
     "remove": "Remove",
     "compact": "Compact context",
@@ -284,7 +289,8 @@
     "project": "The session’s project",
     "plain": "Plain session",
     "branch": "The project’s current git branch",
-    "inTerminal": "The session is open in a terminal; once the terminal is closed, carry on here",
+    "toTerminal": "Send to the terminal",
+    "terminalWaiting": "The terminal is waiting for a choice",
     "placeholder": "Ask anything…",
     "addFiles": "Add files: put their paths in the message",
     "stop": "Stop",
@@ -296,7 +302,9 @@
     "syncDetail": "So Claude Code on the server reads the project’s CLAUDE.md and skills",
     "queue": "Queue message",
     "queueHint": "Queue (Enter)",
-    "sendHint": "Send now (Ctrl+Enter)"
+    "sendHint": "Send now (Ctrl+Enter)",
+    "bgRunning_one": "{{count}} background task running",
+    "bgRunning_other": "{{count}} background tasks running"
   },
   "picture": {
     "title": "Image",
@@ -471,6 +479,7 @@
   },
   "files": {
     "offline": "The computer this path is on is offline, so the file panel can’t open it.",
+    "foundOn": "This path is on more than one computer",
     "title": "Files",
     "resize": "Resize the file panel"
   },

@@ -35,6 +35,10 @@ const said: [ReturnType<typeof phrase>, string][] = [
     `服务端同时最多进行 ${4} 个运行或终端（按服务器内存估算，可用 PROXY_MAX_RUNS 调整）。请等其他任务结束后再试。`,
   ],
   [
+    phrase('service:memory', { free: 212 }),
+    `服务器可用内存只剩 ${212} MB，不够再开一个 Claude Code。请等其他任务结束后再试。`,
+  ],
+  [
     phrase('service:account.tokenSaveFailed', { detail: 'EACCES' }),
     `无法保存 setup token：${'EACCES'}`,
   ],
@@ -160,6 +164,9 @@ const said: [ReturnType<typeof phrase>, string][] = [
   ],
   [phrase('service:plugins.option.min', { title: '次数', min: 0 }), '“次数”不能小于 0。'],
   [phrase('service:plugins.option.max', { title: '次数', max: 1000 }), '“次数”不能大于 1,000。'],
+  [phrase('service:bg.notFound', { name: 'dev-web' }), '没有名为“dev-web”的后台服务。'],
+  [phrase('service:bg.stillRunning', { name: 'dev-web' }), '后台服务“dev-web”仍在运行，请先停止。'],
+  [phrase('service:bg.alreadyRunning', { name: 'dev-web' }), '后台服务“dev-web”已在运行。'],
 ];
 
 test('in Chinese the service says what it said before it sent phrases', () => {

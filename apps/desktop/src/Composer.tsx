@@ -15,8 +15,10 @@ import {
   FolderSync,
   Square,
   SquareSlash,
+  SquareTerminal,
 } from 'lucide-react';
 import { isWindowsPath } from '@cc-desk-tunnel/protocol';
+import type { SessionBgEntry } from './bgTasks.ts';
 import type {
   Task,
   AccountQuota,
@@ -105,8 +107,15 @@ export default function Composer({
   configure,
   stop,
   syncInstructions,
+  here,
+  runningBg,
+  onOpenBg,
 }: {
   session: Session;
+  // This computer, as the service knows it.
+  here?: { id: string; name: string };
+  runningBg?: readonly SessionBgEntry[];
+  onOpenBg?: (entries: readonly SessionBgEntry[], anchor: MenuPosition) => void;
   // Absent for a session that belongs to no project.
   projectName: string | null;
   // Opens the list of projects the session can be moved to; absent while it cannot be moved.
@@ -275,9 +284,13 @@ export default function Composer({
     input.current?.focus();
   }
   // A file reaches Claude as its Windows path in the message, where it was put: Claude reads it through the
-  // execution channel, the same way it reads the project. The box shows it as the file (see MessageInput).
+  // execution channel, the same way it reads the project. The box shows it as the file (see MessageInput). For a
+  // session on another computer, or on the service, the path says which computer it is on: Claude reaches it there
+  // by its name, as it reaches any of the user's computers that is online.
   function attach(paths: string[]) {
-    if (paths.length) input.current?.insert(paths);
+    if (!paths.length) return;
+    const away = here && session.device && session.device.id !== here.id;
+    input.current?.insert(paths, away ? t('session:composer.fileOn', { name: here.name }) : '');
   }
   const shown = useRef(session.id);
   shown.current = session.id;
@@ -420,6 +433,23 @@ export default function Composer({
             <span>{branch}</span>
           </span>
         )}
+        {runningBg && runningBg.length > 0 && onOpenBg && (
+          <button
+            type="button"
+            className="chip quiet bg-session-chip"
+            aria-label={t('session:composer.bgRunning', { count: runningBg.length })}
+            aria-haspopup={runningBg.length > 1 ? 'menu' : undefined}
+            title={runningBg.map((entry) => entry.service.name).join(', ')}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              onOpenBg(runningBg, { x: box.left, y: box.top - 6, above: true });
+            }}
+          >
+            <span className="bg-status-dot running" aria-hidden="true" />
+            <SquareTerminal />
+            <span>{runningBg.length === 1 ? runningBg[0]!.service.name : runningBg.length}</span>
+          </button>
+        )}
       </div>
       <form
         className={`composer ${dropping ? 'dropping' : ''}`}
@@ -450,9 +480,11 @@ export default function Composer({
           aria-activedescendant={menuShown ? `slash-command-${at}` : undefined}
           windows={isWindowsPath(session.projectPath)}
           placeholder={
-            session.activeRun?.surface === 'terminal'
-              ? t('session:composer.inTerminal')
-              : t('session:composer.placeholder')
+            session.activeRun?.surface !== 'terminal'
+              ? t('session:composer.placeholder')
+              : session.activeRun.activity === 'waiting'
+                ? t('session:composer.terminalWaiting')
+                : t('session:composer.toTerminal')
           }
           value={draft}
           disabled={inputDisabled}
