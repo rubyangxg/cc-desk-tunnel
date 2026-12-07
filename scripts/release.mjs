@@ -146,7 +146,9 @@ const notes = [
     .replace(/^### /gm, '## ')
     .replace(/\]\((?![a-z]+:|#)([^)]+)\)/g, `](${repository}/blob/${releaseBranch}/$1)`),
   '',
-  '本次仅提供 Windows 客户端、Windows ccdt 和服务端包；不提供 macOS、Linux 桌面包或 APK。',
+  android
+    ? '本次提供 Windows 客户端、Windows ccdt、服务端包和 Android APK；不提供 macOS 或 Linux 桌面包。'
+    : '本次仅提供 Windows 客户端、Windows ccdt 和服务端包；不提供 macOS、Linux 桌面包或 APK。',
   '',
   '## 下载与升级',
   '',
