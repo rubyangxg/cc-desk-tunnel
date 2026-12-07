@@ -266,7 +266,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - run: npm ci --include=dev --workspace=@cc-desk-tunnel/mobile --workspace=@cc-desk-tunnel/protocol
+      - run: npm ci --include=dev
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
       - run: npm run build:mobile
