@@ -211,8 +211,20 @@ export class AccountPool {
     const now = Date.now();
     const measuredAt = limits?.measuredAt ? Date.parse(limits.measuredAt) : now;
     if (!error && account.checkedAt !== null && measuredAt < account.checkedAt) return;
-    const blockedUntil =
-      account.blockedUntil && account.blockedUntil > now ? account.blockedUntil : null;
+    // A confirmed block outlives a missing or failed reading, but a fresh reading that the blocked
+    // window is no longer exhausted (and the account is available) clears it: weekly/five-hour reset
+    // must not leave blockedUntil stuck until the old deadline.
+    const windowName = account.quotaResetWindow ?? 'five_hour';
+    const blocked = limits?.windows.find((window) => window.name === windowName);
+    const windowExhausted =
+      windowName === 'seven_day'
+        ? (blocked?.utilization ?? 0) >= 100
+        : typeof blocked?.utilization !== 'number' || !quotaUsable(blocked.utilization);
+    const keepBlock =
+      !!account.blockedUntil &&
+      account.blockedUntil > now &&
+      (!limits?.available || !!error || windowExhausted);
+    const blockedUntil = keepBlock ? account.blockedUntil : null;
     this.update(id, {
       limits,
       checkedAt: measuredAt,

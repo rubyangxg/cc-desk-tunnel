@@ -183,7 +183,7 @@ test('protocol validates UTF-8 text, IDs and bounded input', () => {
 });
 
 test('the protocol history includes the current official version as its highest entry', () => {
-  assert.equal(PROTOCOL_HISTORY['0.3.26'], PROTOCOL_VERSION);
+  assert.equal(PROTOCOL_HISTORY['0.3.28'], PROTOCOL_VERSION);
   assert.equal(Math.max(...Object.values(PROTOCOL_HISTORY)), PROTOCOL_VERSION);
 });
 test('authentication version and event ordering are explicit', () => {
@@ -352,12 +352,13 @@ test('a turn report names the message it answered, or none for a turn a backgrou
   assert.equal(eventSchema.safeParse(event({ ...stats, partial: undefined })).success, false);
 });
 
-test('personal releases retain protocol 22/23/24 and current official protocol is 33', () => {
+test('personal releases retain protocol 22/23/24 and current official protocol is 34', () => {
   assert.equal(PROTOCOL_HISTORY['0.4.48'], 23);
   assert.equal(PROTOCOL_HISTORY['0.4.49'], 24);
   assert.equal(PROTOCOL_HISTORY['0.4.53'], 25);
-  assert.equal(PROTOCOL_VERSION, 33);
+  assert.equal(PROTOCOL_VERSION, 34);
   assert.equal(PROTOCOL_HISTORY['0.3.26'], 33);
+  assert.equal(PROTOCOL_HISTORY['0.3.28'], 34);
   assert.equal(PROTOCOL_HISTORY['0.4.62'], 29);
   assert.equal(PROTOCOL_HISTORY['0.4.55'], 26);
   for (const service of ['0.4.53', '0.4.54'])
