@@ -754,6 +754,7 @@ const shapes: ArticleShape[] = [
       {
         kind: 'list',
         key: 'list1',
+        since: '0.4.66',
       },
       {
         kind: 'callout',
@@ -776,6 +777,8 @@ const shapes: ArticleShape[] = [
       {
         kind: 'list',
         key: 'list1',
+        since: '0.4.66',
+        news: true,
       },
       {
         kind: 'actions',

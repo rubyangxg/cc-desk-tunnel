@@ -360,6 +360,8 @@ test('personal releases retain protocol 22/23/24 and current official protocol i
   assert.equal(PROTOCOL_HISTORY['0.3.26'], 33);
   assert.equal(PROTOCOL_HISTORY['0.3.28'], 34);
   assert.equal(PROTOCOL_HISTORY['0.4.62'], 29);
+  assert.equal(PROTOCOL_HISTORY['0.4.65'], 33);
+  assert.equal(PROTOCOL_HISTORY['0.4.66'], 34);
   assert.equal(PROTOCOL_HISTORY['0.4.55'], 26);
   for (const service of ['0.4.53', '0.4.54'])
     assert.equal(
