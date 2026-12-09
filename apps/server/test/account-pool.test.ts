@@ -96,12 +96,17 @@ test('scheduler respects reset priority, custom order, weekly caps, stale readin
   pool.configure({ strategy: 'order', order: ['default', second] });
   assert.equal(pool.choose().id, 'default');
   pool.block('default', new Date(Date.now() + 3600_000).toISOString());
-  quota(pool, 'default', 4, 0);
+  // A reading that five-hour is still exhausted keeps the confirmed block.
+  quota(pool, 'default', 4, 100);
   assert.equal(
     pool.choose().id,
     second,
-    'an early successful probe does not erase a confirmed quota block',
+    'an exhausted reading does not erase a confirmed quota block',
   );
+  // A fresh reading that the blocked window has recovered clears blockedUntil.
+  quota(pool, 'default', 4, 0);
+  assert.equal(pool.get('default').blockedUntil, null);
+  assert.equal(availableAccount(pool.get('default')), true);
   pool.update(second, {
     limits: {
       available: true,
@@ -473,4 +478,46 @@ test('removing a pool account deletes isolated credentials and leaves the built-
   assert.equal(pool.settings.preferredId, 'default');
   assert.equal(pool.accounts.length, 1);
   assert.equal(pool.accounts[0].id, 'default');
+});
+
+test('a fresh quota reading after weekly reset clears blockedUntil so the account is choosable again', (t) => {
+  const { pool } = fixture(t);
+  pool.configure({ enabled: true });
+  quota(pool, 'default', 2, 0);
+  const weeklyReset = Date.now() + 3 * 24 * 3600_000;
+  const limits = pool.get('default').limits!;
+  pool.observe('default', {
+    ...limits,
+    available: true,
+    measuredAt: new Date().toISOString(),
+    windows: [
+      { name: 'five_hour', utilization: 0, resetsAt: null },
+      {
+        name: 'seven_day',
+        utilization: 100,
+        resetsAt: new Date(weeklyReset).toISOString(),
+      },
+    ],
+  });
+  pool.block('default', new Date(weeklyReset).toISOString(), 'seven_day');
+  assert.ok((pool.get('default').blockedUntil ?? 0) > Date.now());
+  assert.equal(availableAccount(pool.get('default')), false);
+  assert.throws(() => pool.choose(), /暂无可用/);
+  // Quota has reset: both windows are free again, but the old weekly deadline is still in the future.
+  pool.observe('default', {
+    available: true,
+    measuredAt: new Date().toISOString(),
+    windows: [
+      { name: 'five_hour', utilization: 0, resetsAt: null },
+      {
+        name: 'seven_day',
+        utilization: 0,
+        resetsAt: new Date(weeklyReset).toISOString(),
+      },
+    ],
+  });
+  assert.equal(pool.get('default').blockedUntil, null);
+  assert.equal(pool.get('default').quotaResetAt, null);
+  assert.equal(availableAccount(pool.get('default')), true);
+  assert.equal(pool.choose().id, 'default');
 });
