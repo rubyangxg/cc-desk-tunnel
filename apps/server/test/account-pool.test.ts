@@ -107,6 +107,9 @@ test('scheduler respects reset priority, custom order, weekly caps, stale readin
   quota(pool, 'default', 4, 0);
   assert.equal(pool.get('default').blockedUntil, null);
   assert.equal(availableAccount(pool.get('default')), true);
+  // Exhaust both accounts: weekly cap on second, five-hour block kept on default.
+  pool.block('default', new Date(Date.now() + 3600_000).toISOString());
+  quota(pool, 'default', 4, 100);
   pool.update(second, {
     limits: {
       available: true,
