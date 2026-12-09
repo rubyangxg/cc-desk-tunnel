@@ -375,7 +375,7 @@
         ],
         "list1": [
           "Giving Claude a file needs no panel: drag it into the input box.",
-          "Click a file or folder in a reply to open it in the panel, highlighting its line or line range if it has one, also for a session on another computer. Ctrl+click (⌘ on a Mac) opens it in its own application.",
+          "Click a file or folder in a reply to open it in the panel, highlighting its line or line range if it has one, also for a session on another computer. Ctrl+click (⌘ on a Mac) opens it in its own application. A path on this computer shows as a link only once the file is found.",
           "A file a reply names on the server or another computer opens in the panel on that computer. A path missing from the session’s computer is looked for on the server and your other computers online."
         ],
         "list2": [
@@ -802,7 +802,7 @@
         ],
         "note1": {
           "title": "While a session is open in a terminal",
-          "text": "The client shows which computer the terminal is open on and what it’s doing. A message written here goes to that terminal, as if typed there; while the terminal waits for a choice, has a menu open, or has something typed, it isn’t sent: see to it there. Choose “Continue here” to close that terminal and carry on here; the ccdt there stands by, keeping its computer online, and Enter takes the session back."
+          "text": "The client shows which computer the terminal is open on and what it’s doing. A message written here goes to that terminal, as if typed there, except that a leading `!` stays text rather than running a command there; while the terminal is idle you can also compact it from here. While the terminal waits for a choice, has a menu open, or has something typed, it isn’t sent: see to it there. Choose “Continue here” to close that terminal and carry on here; the ccdt there stands by, keeping its computer online, and Enter takes the session back."
         },
         "commands": "Common commands",
         "table1": {
@@ -811,7 +811,7 @@
             ["`ccdt`", "Run in a project folder: continues the latest session, or starts one"],
             ["`ccdt -r`", "Pick one of this project’s sessions"],
             ["`ccdt new`", "Start a session"],
-            ["`ccdt usage`", "Quota and usage figures"],
+            ["`ccdt usage`", "Quota and usage figures; `--here` for this computer’s alone"],
             ["`ccdt config`", "View and change settings"],
             ["`ccdt upgrade`", "Upgrade the server and ccdt"]
           ]
@@ -882,8 +882,8 @@
         "list1": [
           "Sessions go to the project of the folder the editor has open, and show here too.",
           "Approvals become the editor’s permission requests; the model, effort and approval mode are picked in the editor.",
-          "Claude’s task list goes to the editor as ACP’s plan, shown where the editor supports it.",
-          "Images sent from the editor are saved on this computer for Claude to read through the execution channel, like pasted screenshots in the desktop client, also for a loaded session on another computer; images returned by tools go back to the editor too.",
+          "Claude’s task list goes to the editor as ACP’s plan, and how full the context is as its usage update, shown where the editor supports them.",
+          "Images sent from the editor are saved on this computer for Claude to read through the execution channel, and so are the files the editor attaches to a prompt over 16,000 characters (the whole prompt where that is not enough), like pasted screenshots in the desktop client, also for a loaded session on another computer; images returned by tools go back to the editor too.",
           "ACP has no questions: Claude’s question shows as its reply, and your next message is the answer.",
           "Nothing can be added to a turn under way; to steer, cancel and send again."
         ],
@@ -902,7 +902,7 @@
           "**Use `ccdt` when the 5-hour quota is tight**: the desktop client runs through the official Agent SDK. Community measurements put the share of the same use counted against the 5-hour quota at about twice that of the interactive CLI; the weekly quota is not affected. See [how ccdt is best used](#ccdt).",
           "**Quota beside the input box**: turn it on in [Appearance](settings:appearance). It shows the 5-hour and the whole account’s weekly use; when the model in use has a weekly limit of its own that is further used (such as Fable on Max), that one is shown instead, named after the model.",
           "**Fast mode doesn’t use the plan’s quota**: on a subscription it is charged straight to extra usage; see [Fast mode](#model-settings#fast).",
-          "**The call log**: each request’s model, tokens and equivalent cost; the amounts are estimated at API prices, not a bill.",
+          "**The call log**: each request’s model, tokens and equivalent cost; the amounts are estimated at API prices, not a bill. With more than one computer in use, you can filter by computer and see what each accounts for.",
           "**The quota is empty**: it comes from a run of Claude Code; send a message, or refresh on the account page."
         ],
         "actions1": ["Account and quota"]
