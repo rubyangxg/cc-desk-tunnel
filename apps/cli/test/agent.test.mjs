@@ -276,12 +276,12 @@ test('a turn is stopped, a wait gives up at its timeout, and logs tell what happ
   assert.equal(f.server.store.get(id).session.muted, undefined);
 });
 
-test.skip('with --queue a message waits for the turns before it and goes as its own; one paused or taken out does not go', async (t) => {
+test('with --queue a message waits for the turns before it and goes as its own; one paused or taken out does not go', async (t) => {
   const f = await fixture(t);
   const a = f.run();
   await printTask(a.context, { 'output-format': 'json' }, '准备');
   const id = a.json().session_id;
-  const queue = () => f.server.store.queue(id);
+  const queue = () => f.server.store.get(id).session.messageQueue ?? { items: [], paused: false };
   const until = async (done) => {
     while (!done()) await new Promise((resolve) => setTimeout(resolve, 10));
   };
@@ -314,6 +314,8 @@ test.skip('with --queue a message waits for the turns before it and goes as its 
   const seen = f.run();
   await status(seen.context, { json: true }, id);
   assert.deepEqual(seen.json().queued, { count: 1, paused: false });
+  // The queued message is kept under the ID its turn's events follow from.
+  const firstId = queue().items[0].id;
   // -p --queue waits for the turn of its own message, after the approved one and the first in line.
   const second = f.run();
   const waited = printTask(
@@ -322,11 +324,18 @@ test.skip('with --queue a message waits for the turns before it and goes as its 
     '排第二',
   );
   await until(() => queue().items.length === 2);
+  const secondId = queue().items[1].id;
   await approve(f.run().context, { bg: true }, id);
   assert.equal(await waited, EXIT.done);
   assert.equal(second.json().state, 'completed');
   assert.equal(second.json().queued, undefined);
   assert.deepEqual(texts().slice(-3), ['开始', '排第一', '排第二']);
+  const sentIds = f.server.store
+    .get(id)
+    .events.filter((event) => event.payload.type === 'message.user')
+    .slice(-2)
+    .map((event) => event.payload.messageId);
+  assert.deepEqual(sentIds, [firstId, secondId]);
   // A stop pauses the queue: the wait for a message still in it ends there.
   await asking();
   const paused = f.run();
@@ -345,7 +354,11 @@ test.skip('with --queue a message waits for the turns before it and goes as its 
   await status(shown.context, {}, id);
   assert.match(shown.out[0], /排队：1 条，已暂停/);
   const service = await f.connect();
-  await service.request({ type: 'queue.remove', sessionId: id, itemId: queue().items[0].id });
+  await service.request({
+    type: 'message.queue.remove',
+    sessionId: id,
+    messageId: queue().items[0].id,
+  });
   // One taken out of the queue never goes: the wait says so once nothing else could send it.
   await asking();
   const taken = f.run();
@@ -355,7 +368,11 @@ test.skip('with --queue a message waits for the turns before it and goes as its 
     '撤回',
   );
   await until(() => queue().items.length === 1);
-  await service.request({ type: 'queue.remove', sessionId: id, itemId: queue().items[0].id });
+  await service.request({
+    type: 'message.queue.remove',
+    sessionId: id,
+    messageId: queue().items[0].id,
+  });
   await stop(f.run().context, {}, id);
   assert.equal(await withdrawing, EXIT.cancelled);
   assert.equal(taken.json().state, 'withdrawn');

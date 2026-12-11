@@ -271,9 +271,9 @@ async function sendTo(service, session, text, terminal) {
 // A message put in the session's queue, to go as a turn of its own once those before it are done; at once if
 // nothing runs or waits. Its ID is the one its turn's events follow from.
 async function queue(service, session, text) {
-  const itemId = randomUUID();
-  await service.request({ type: 'queue.add', sessionId: session.id, itemId, text });
-  return itemId;
+  // The service keeps the message under this request's ID and sends it under the same ID.
+  return (await service.request({ type: 'message.enqueue', sessionId: session.id, text }))
+    .requestId;
 }
 
 // The session a command names. `channel`: the command may start or keep a run on this computer, which needs its
