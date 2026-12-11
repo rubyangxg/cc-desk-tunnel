@@ -3421,7 +3421,7 @@ export function createProxyServer(options: ServerOptions) {
       }
     }
     const { session } = store.get(command.sessionId);
-if (command.type === 'session.mcp') {
+    if (command.type === 'session.mcp') {
       updateSessionMcps(peer, session, command);
       return session.id;
     }

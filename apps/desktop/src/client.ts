@@ -63,8 +63,8 @@ type DataMessage = Extract<
 >;
 // Commands answered with a data frame, and the frame each one gets.
 type Replies = {
-  'session.subscribe': 'session.snapshot',
-  'session.history': 'session.snapshot',
+  'session.subscribe': 'session.snapshot';
+  'session.history': 'session.snapshot';
   'usage.summary': 'usage.summary';
   'usage.query': 'usage.page';
   'session.stats': 'session.stats';

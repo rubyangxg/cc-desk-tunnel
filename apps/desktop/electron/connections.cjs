@@ -496,5 +496,4 @@ module.exports = {
   writeShared,
   identityOf,
   saveIdentity,
-
 };

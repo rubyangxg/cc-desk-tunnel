@@ -115,4 +115,3 @@ export const testConnection = 'test0000';
 
 export const connectionDirectory = (profile: string) =>
   resolve(profile, 'connections', testConnection);
-
