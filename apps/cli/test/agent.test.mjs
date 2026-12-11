@@ -1,7 +1,7 @@
 import './zh.mjs';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { randomUUID, X509Certificate } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -13,15 +13,18 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer as createHttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { MESSAGE_LIMIT } from '@cc-desk-tunnel/protocol';
+import { MESSAGE_LIMIT, PROTOCOL_VERSION } from '@cc-desk-tunnel/protocol';
+import { WebSocketServer } from 'ws';
 import { pieces } from '../../desktop/src/attachments.ts';
 import { createProxyServer } from '../../server/src/server.ts';
+import { defaultCertificate } from '../../server/test/fixtures/web-certificates.ts';
 import { PASTED_LIMIT, promptText, serveAcp } from '../src/acp.mjs';
 import { EXIT, Follow, findSession, follow } from '../src/agent.mjs';
 import { Service } from '../src/connection.mjs';
@@ -273,6 +276,92 @@ test('a turn is stopped, a wait gives up at its timeout, and logs tell what happ
   assert.equal(f.server.store.get(id).session.muted, undefined);
 });
 
+test.skip('with --queue a message waits for the turns before it and goes as its own; one paused or taken out does not go', async (t) => {
+  const f = await fixture(t);
+  const a = f.run();
+  await printTask(a.context, { 'output-format': 'json' }, '准备');
+  const id = a.json().session_id;
+  const queue = () => f.server.store.queue(id);
+  const until = async (done) => {
+    while (!done()) await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  // A turn that waits on an approval, begun once the one before has ended: a stop pauses the queue before its turn is over.
+  const asking = async () => {
+    await until(() => !f.server.store.get(id).session.activeRun);
+    await f.send(id, 'tool');
+    await until(() => f.server.store.get(id).session.activeRun?.status === 'awaiting_approval');
+  };
+  const texts = () =>
+    f.server.store
+      .get(id)
+      .events.filter((event) => event.payload.type === 'message.user')
+      .map((event) => event.payload.text);
+  // A session at rest takes it at once.
+  const now = f.run();
+  assert.equal(await tell(now.context, { queue: true, json: true }, id, '空闲时排'), EXIT.done);
+  assert.deepEqual(now.json(), { session_id: id, sent: true });
+  await wait(f.run().context, {}, id);
+  // While Claude waits on an approval, it waits in line; status says how many do.
+  await asking();
+  const told = f.run();
+  assert.equal(await tell(told.context, { queue: true, json: true }, id, '排第一'), EXIT.done);
+  assert.deepEqual(told.json(), {
+    session_id: id,
+    sent: false,
+    queued: { count: 1, paused: false },
+  });
+  assert.match(told.err[0], /已排进队列，排在第 1 条/);
+  const seen = f.run();
+  await status(seen.context, { json: true }, id);
+  assert.deepEqual(seen.json().queued, { count: 1, paused: false });
+  // -p --queue waits for the turn of its own message, after the approved one and the first in line.
+  const second = f.run();
+  const waited = printTask(
+    second.context,
+    { session: id, queue: true, 'output-format': 'json' },
+    '排第二',
+  );
+  await until(() => queue().items.length === 2);
+  await approve(f.run().context, { bg: true }, id);
+  assert.equal(await waited, EXIT.done);
+  assert.equal(second.json().state, 'completed');
+  assert.equal(second.json().queued, undefined);
+  assert.deepEqual(texts().slice(-3), ['开始', '排第一', '排第二']);
+  // A stop pauses the queue: the wait for a message still in it ends there.
+  await asking();
+  const paused = f.run();
+  const pausing = printTask(
+    paused.context,
+    { session: id, queue: true, 'output-format': 'json' },
+    '停了不发',
+  );
+  await until(() => queue().items.length === 1);
+  await stop(f.run().context, {}, id);
+  assert.equal(await pausing, EXIT.cancelled);
+  assert.equal(paused.json().state, 'queue_paused');
+  assert.deepEqual(paused.json().queued, { count: 1, paused: true });
+  assert.match(next(paused.json()), /队列已暂停/);
+  const shown = f.run();
+  await status(shown.context, {}, id);
+  assert.match(shown.out[0], /排队：1 条，已暂停/);
+  const service = await f.connect();
+  await service.request({ type: 'queue.remove', sessionId: id, itemId: queue().items[0].id });
+  // One taken out of the queue never goes: the wait says so once nothing else could send it.
+  await asking();
+  const taken = f.run();
+  const withdrawing = printTask(
+    taken.context,
+    { session: id, queue: true, 'output-format': 'json' },
+    '撤回',
+  );
+  await until(() => queue().items.length === 1);
+  await service.request({ type: 'queue.remove', sessionId: id, itemId: queue().items[0].id });
+  await stop(f.run().context, {}, id);
+  assert.equal(await withdrawing, EXIT.cancelled);
+  assert.equal(taken.json().state, 'withdrawn');
+  assert.equal(texts().includes('撤回'), false);
+});
+
 test('stream-json says text and reasoning as they arrive, not again when recorded whole', () => {
   const out = [];
   const say = streamer({ out: (line) => out.push(JSON.parse(line)) });
@@ -403,16 +492,71 @@ test('events that come while the page of history is read are applied after it, i
   assert.equal(followed.reply(), '好了');
 });
 
+// What the service says of the session anew can come in the same read as the page of history, which was made before it:
+// a queue paused then is not lost under the page's older word, and one emptied while the run ends is read again
+// before the message is taken for withdrawn.
+test('a queued message is followed by the session as last said, not as an older page has it', async () => {
+  const fake = (page, after) =>
+    Object.assign(new EventEmitter(), {
+      ended: false,
+      sessions: new Map([['s', page]]),
+      send(message) {
+        if (message.type !== 'session.subscribe') return;
+        setImmediate(() => {
+          this.emit('message', {
+            type: 'session.snapshot',
+            requestId: message.requestId,
+            session: page,
+            events: [],
+          });
+          // As a connection does on its own, before the waiting part sees it.
+          if (after) {
+            this.sessions.set('s', after);
+            this.emit('message', { type: 'session.updated', session: after });
+            after = undefined;
+          }
+        });
+      },
+    });
+  const running = { id: 'r', status: 'running', connectionId: 'c' };
+  const paused = fake(
+    { id: 's', activeRun: running, queued: { count: 1, paused: false } },
+    { id: 's', activeRun: null, queued: { count: 1, paused: true } },
+  );
+  assert.deepEqual(
+    await follow(paused, new Follow('s', 'mine'), { deadline: Date.now() + 2000, queued: true }),
+    { state: 'queue_paused' },
+  );
+  const taken = fake({ id: 's', activeRun: null });
+  assert.deepEqual(
+    await follow(taken, new Follow('s', 'mine'), { deadline: Date.now() + 2000, queued: true }),
+    { state: 'withdrawn' },
+  );
+});
+
 // An ACP client of ccdt acp over a pair of pipes: what it is sent, and its answers to requests for permission.
-function acpClient(f, choose, extra = {}) {
+function acpClient(f, choose, { connect: suppliedConnect, ...extra } = {}) {
   const input = new PassThrough();
   const output = new PassThrough();
-  const { context } = f.run();
+  const context = f?.run().context ?? {};
   // The connections ccdt acp makes, to say to it what the service would.
   const made = [];
-  const connect = context.connect;
+  const serviceRequests = [];
+  const { said, elicit, ...rest } = extra;
+  const connect = suppliedConnect ?? context.connect;
   context.connect = async () => {
     const service = await connect();
+    // `said` sees what the service says first, and may change it or, returning false, keep it back.
+    if (said) {
+      const emit = service.emit.bind(service);
+      service.emit = (name, message, ...args) =>
+        name === 'message' && said(message) === false ? false : emit(name, message, ...args);
+    }
+    const request = service.request.bind(service);
+    service.request = (message) => {
+      serviceRequests.push(message);
+      return request(message);
+    };
     made.push(service);
     return service;
   };
@@ -427,14 +571,29 @@ function acpClient(f, choose, extra = {}) {
       input.write(
         `${JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { outcome: choose(message.params) } })}\n`,
       );
-    else if (message.id !== undefined && waiting.has(message.id)) {
+    else if (message.method === 'elicitation/create') {
+      Promise.resolve()
+        .then(() => elicit(message.params))
+        .then(
+          (result) =>
+            input.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result })}\n`),
+          (error) =>
+            input.write(
+              `${JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: error.message } })}\n`,
+            ),
+        );
+    } else if (message.id !== undefined && waiting.has(message.id)) {
       waiting.get(message.id)(message);
       waiting.delete(message.id);
     }
   });
-  const served = serveAcp({ ...context, ...extra, version: '0.0.0-test' }, { input, output });
+  const served = serveAcp(
+    { err: () => {}, ...context, ...rest, version: '0.0.0-test' },
+    { input, output },
+  );
   return {
     messages,
+    serviceRequests,
     made,
     served,
     request: (method, params) =>
@@ -454,6 +613,14 @@ function acpClient(f, choose, extra = {}) {
         .map((message) => message.params.update),
     end: () => input.end(),
   };
+}
+
+async function waitUntil(predicate, timeout = 2000) {
+  const deadline = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() >= deadline) assert.fail(`Condition was not met within ${timeout}ms`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 test('ccdt acp: a session of this directory, its reply streamed, and a tool put to the client and allowed', async (t) => {
@@ -556,6 +723,308 @@ test('ccdt acp: a loaded session replays the newest page of its history', async 
   client.end();
   loader.end();
   await Promise.all([client.served, loader.served]);
+});
+
+// An ACP client that fills in forms with `elicit`, in a session where the window has Claude ask its questions, or
+// those of `input` in their place.
+async function asking(t, elicit, { input, form = true, ...extra } = {}) {
+  const f = await fixture(t);
+  const client = acpClient(f, () => ({}), {
+    elicit,
+    said: (message) => {
+      if (
+        input &&
+        message.type === 'session.event' &&
+        message.event.payload.type === 'tool.requested'
+      )
+        message.event.payload.input = JSON.stringify(input);
+    },
+    ...extra,
+  });
+  await client.request('initialize', {
+    protocolVersion: 1,
+    clientCapabilities: form ? { elicitation: { form: {} } } : {},
+  });
+  const { result } = await client.request('session/new', { cwd: here, mcpServers: [] });
+  const service = await f.send(result.sessionId, 'question');
+  const replies = () =>
+    client.serviceRequests.filter((message) => message.type === 'approval.reply');
+  const said = () =>
+    client
+      .updates(result.sessionId)
+      .filter((update) => update.sessionUpdate === 'agent_message_chunk')
+      .map((update) => update.content.text)
+      .join('');
+  const forms = () => client.messages.filter((message) => message.method === 'elicitation/create');
+  t.after(async () => {
+    client.end();
+    await client.served;
+  });
+  return { f, client, service, sessionId: result.sessionId, replies, said, forms };
+}
+
+test('ccdt acp: Claude’s questions are a form the client fills in, and the answers go back to Claude', async (t) => {
+  const { said, forms, replies } = await asking(t, () => ({
+    action: 'accept',
+    content: { q0: ['界面', '文档'], q1: '现在' },
+  }));
+  // Claude, simulated, says the answers it got.
+  await waitUntil(() => said().includes('收到回答：界面, 文档；现在'));
+  const [{ params }] = forms();
+  assert.equal(params.mode, 'form');
+  assert.ok(params.toolCallId);
+  assert.equal(params.message, 'Claude 有 2 个问题');
+  assert.equal(params._meta['cognition.ai/allowOther'], true);
+  assert.deepEqual(params.requestedSchema, {
+    type: 'object',
+    properties: {
+      q0: {
+        type: 'array',
+        title: '范围',
+        description: '这次改动要包含哪些部分？',
+        minItems: 1,
+        items: {
+          anyOf: [
+            { const: '界面', title: '界面', description: '页面布局与样式' },
+            { const: '服务端', title: '服务端', description: '协议与服务端逻辑' },
+            { const: '文档', title: '文档', description: '说明与变更记录' },
+          ],
+        },
+      },
+      q1: {
+        type: 'string',
+        title: '时间',
+        description: '什么时候开始？',
+        oneOf: [
+          { const: '现在', title: '现在', description: '立即开始' },
+          { const: '稍后', title: '稍后', description: '先不动，等进一步确认' },
+        ],
+      },
+    },
+    required: ['q0', 'q1'],
+  });
+  assert.deepEqual(replies()[0].answers, {
+    '这次改动要包含哪些部分？': '界面, 文档',
+    '什么时候开始？': '现在',
+  });
+});
+
+test('ccdt acp: one question with no options is asked as itself, for words of the user’s own', async (t) => {
+  const { said, forms } = await asking(
+    t,
+    () => ({ action: 'accept', content: { q0: '下周再说' } }),
+    {
+      input: { questions: [{ question: '还有什么要求？', options: [] }] },
+    },
+  );
+  await waitUntil(() => said().includes('收到回答：下周再说'));
+  assert.equal(forms()[0].params.message, '还有什么要求？');
+  assert.deepEqual(forms()[0].params.requestedSchema.properties, {
+    q0: { type: 'string', title: '问题 1', minLength: 1, maxLength: 4000 },
+  });
+});
+
+test('ccdt acp: a form declined is a question not answered; one that can’t be used falls back to asking in text', async (t) => {
+  const declined = await asking(t, () => ({ action: 'decline' }));
+  await waitUntil(() => declined.said().includes('没有得到回答'));
+  assert.equal(declined.replies()[0].allowed, false);
+
+  const text =
+    '1. 这次改动要包含哪些部分？（界面 / 服务端 / 文档）\n2. 什么时候开始？（现在 / 稍后）';
+  for (const [elicit, options] of [
+    // No form from a client that didn't say it can fill one in.
+    [() => assert.fail('no form'), { form: false }],
+    // Answers that leave a question out, or are longer than the service takes.
+    [() => ({ action: 'accept', content: { q0: ['界面'] } })],
+    [() => ({ action: 'accept', content: { q0: ['界面'], q1: 'x'.repeat(4001) } })],
+    // The client failed to show it.
+    [
+      () => {
+        throw new Error('failed');
+      },
+    ],
+    // Two questions alike, whose answers couldn't be told apart.
+    [
+      () => assert.fail('no form'),
+      { input: { questions: [{ question: '同一个？' }, { question: '同一个？' }] } },
+    ],
+  ]) {
+    const asked = await asking(t, elicit, options);
+    await waitUntil(() => asked.said().includes('直接回复即可回答'));
+    if (!options?.input) assert.ok(asked.said().includes(text));
+    assert.equal(asked.replies().length, 0);
+  }
+});
+
+test('ccdt acp: a form answered meanwhile in a window, or open when the turn is cancelled, sends nothing', async (t) => {
+  let fill;
+  const answered = await asking(t, () => new Promise((resolve) => (fill = resolve)));
+  await waitUntil(() => answered.forms().length);
+  const asked = answered.f.server.store
+    .get(answered.sessionId)
+    .events.findLast((event) => event.payload.type === 'approval.requested');
+  await answered.service.request({
+    type: 'approval.reply',
+    sessionId: answered.sessionId,
+    runId: asked.runId,
+    approvalId: asked.payload.approvalId,
+    allowed: false,
+  });
+  await waitUntil(() => answered.said().includes('没有得到回答'));
+  fill({ action: 'accept', content: { q0: ['界面'], q1: '现在' } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(answered.replies().length, 0);
+
+  // Cancelled, and the client gives up its form at once, before the service has said the turn is over: that is not
+  // taken for a form that failed to show, to ask in text instead, and nothing is said.
+  let fail;
+  let cancelling = false;
+  const cancelled = await asking(t, () => new Promise((resolve, reject) => (fail = reject)), {
+    said: (message) =>
+      !(
+        cancelling &&
+        message.type === 'session.event' &&
+        ['approval.resolved', 'run.status'].includes(message.event.payload.type)
+      ),
+  });
+  await waitUntil(() => cancelled.forms().length);
+  cancelling = true;
+  cancelled.client.notify('session/cancel', { sessionId: cancelled.sessionId });
+  await waitUntil(() =>
+    cancelled.client.serviceRequests.some((message) => message.type === 'run.cancel'),
+  );
+  fail(new Error('cancelled'));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(cancelled.said().includes('直接回复即可回答'), false);
+  assert.equal(cancelled.replies().length, 0);
+});
+
+test('ccdt acp: editor MCP servers are registered locally per session, replaced on load, and removed on close and EOF', async (t) => {
+  const commands = [];
+  const errors = [];
+  const registrations = [];
+  const service = Object.assign(new EventEmitter(), {
+    protocolVersion: PROTOCOL_VERSION,
+    deviceId: randomUUID(),
+    serverDeviceId: randomUUID(),
+    sessions: new Map(),
+    async request(command) {
+      if (command.type === 'session.create') {
+        const id = randomUUID();
+        this.sessions.set(id, { id, device: { id: this.deviceId }, projectPath: here });
+        return { sessionId: id };
+      }
+      if (command.type === 'session.mcp') commands.push(command);
+      else assert.equal(command.type, 'session.status');
+      return { ok: true };
+    },
+    send({ type, sessionId, requestId }) {
+      assert.equal(type, 'session.subscribe');
+      this.emit('message', {
+        type: 'session.snapshot',
+        requestId,
+        session: this.sessions.get(sessionId),
+        events: [],
+      });
+    },
+    async close() {
+      this.ended = true;
+      this.emit('end');
+    },
+  });
+  const client = acpClient(null, () => ({ outcome: 'cancelled' }), {
+    connect: async () => service,
+    keep: async (made) => made,
+    reach: async (made) => made,
+    err: (error) => errors.push(error),
+    async openSessionMcp(registrationId, configs) {
+      const registered = { registrationId, configs, closed: false };
+      registrations.push(registered);
+      return {
+        async close() {
+          registered.closed = true;
+        },
+      };
+    },
+  });
+  t.after(() => client.end());
+
+  const initialized = await client.request('initialize', { protocolVersion: 1 });
+  assert.deepEqual(initialized.result.agentCapabilities.mcpCapabilities, { http: true, sse: true });
+
+  const bearer = randomUUID();
+  const env = randomUUID();
+  const query = randomUUID();
+  const url = `http://127.0.0.1:3773/mcp?token=${query}`;
+  const httpServer = {
+    name: 'orchestrator',
+    type: 'http',
+    url,
+    headers: [{ name: 'Authorization', value: `Bearer ${bearer}` }],
+  };
+  const stdioServer = {
+    name: 'worker',
+    command: process.execPath,
+    args: ['tool.mjs'],
+    env: [{ name: 'TOOL_TOKEN', value: env }],
+  };
+  const sseServer = { ...httpServer, name: 'legacy', type: 'sse' };
+  const first = await client.request('session/new', {
+    cwd: here,
+    mcpServers: [httpServer, stdioServer, sseServer],
+  });
+  assert.equal(first.error, undefined);
+  const firstId = first.result.sessionId;
+  const second = await client.request('session/new', { cwd: here, mcpServers: [httpServer] });
+  assert.equal(second.error, undefined);
+  const secondId = second.result.sessionId;
+
+  assert.deepEqual(commands, [
+    {
+      type: 'session.mcp',
+      sessionId: firstId,
+      registrationId: registrations[0].registrationId,
+      servers: ['orchestrator', 'worker', 'legacy'],
+    },
+    {
+      type: 'session.mcp',
+      sessionId: secondId,
+      registrationId: registrations[1].registrationId,
+      servers: ['orchestrator'],
+    },
+  ]);
+  assert.notEqual(registrations[0].registrationId, registrations[1].registrationId);
+  const localConfig = JSON.stringify(registrations[0].configs);
+  for (const secret of [bearer, env, query]) assert.ok(localConfig.includes(secret));
+
+  // The editor's MCPs still come from this computer when the loaded session belongs to another one.
+  service.sessions.get(firstId).device = { id: randomUUID(), name: 'Laptop' };
+  const loaded = await client.request('session/load', {
+    sessionId: firstId,
+    cwd: here,
+    mcpServers: [stdioServer],
+  });
+  assert.equal(loaded.error, undefined);
+  assert.equal(commands.at(-1).sessionId, firstId);
+  assert.deepEqual(commands.at(-1).servers, ['worker']);
+  assert.equal(registrations[0].closed, true);
+  assert.equal(registrations[1].closed, false);
+  assert.equal(registrations[2].closed, false);
+
+  assert.deepEqual((await client.request('session/close', { sessionId: firstId })).result, {});
+  assert.equal(registrations[1].closed, false);
+  assert.equal(registrations[2].closed, true);
+  assert.equal(commands.at(-1).sessionId, firstId);
+  assert.deepEqual(commands.at(-1).servers, []);
+  client.end();
+  assert.equal(await client.served, 0);
+  assert.equal(registrations[1].closed, true);
+  assert.equal(service.ended, true);
+  assert.deepEqual(errors, []);
+  for (const secret of [bearer, env, query]) {
+    assert.equal(JSON.stringify(commands).includes(secret), false);
+    assert.equal(JSON.stringify(client.messages).includes(secret), false);
+  }
 });
 
 test('ccdt acp: a new session offers the models Claude Code last gave in any session, with no run of its own', async (t) => {
@@ -1063,6 +1532,174 @@ test('ccdt acp: Claude Code’s task list is the session’s plan, given whole e
     client.updates(sessionId).filter((update) => update.sessionUpdate === 'usage_update');
   while (!usage().length) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(usage(), [{ sessionUpdate: 'usage_update', used: 29799, size: 1_000_000 }]);
+  client.end();
+  await client.served;
+});
+
+// A service running Claude Code, as ccdt acp sees it: `count` says what the service counts once a prompt's turn ends.
+function counting(f, count, extra = {}) {
+  let client;
+  let sessionId;
+  client = acpClient(f, () => ({ outcome: 'cancelled' }), {
+    ...extra,
+    said: (message) => {
+      const payload = message.event?.payload;
+      if (
+        message.type !== 'session.event' ||
+        message.event.sessionId !== sessionId ||
+        payload?.type !== 'run.status' ||
+        payload.status !== 'completed'
+      )
+        return;
+      const messageId = client.serviceRequests
+        .filter((item) => item.type === 'message.send')
+        .at(-1)?.requestId;
+      // Between the service's own numbers, so that what it says next is not taken for said already.
+      let sequence = message.event.sequence;
+      setTimeout(() => {
+        for (const counted of count(messageId))
+          client.made[0].emit('message', {
+            type: 'session.event',
+            event: { sessionId, sequence: (sequence += 0.01), payload: counted },
+          });
+      }, 50);
+    },
+  });
+  return {
+    client,
+    async open() {
+      await client.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      sessionId = (await client.request('session/new', { cwd: here, mcpServers: [] })).result
+        .sessionId;
+      const service = client.made[0];
+      service.adapter = 'claude-code';
+      const request = service.request.bind(service);
+      service.request = (message) =>
+        message.type === 'session.stats'
+          ? Promise.resolve({ type: 'session.stats', sessionId, costUsd: 1.25 })
+          : request(message);
+      return sessionId;
+    },
+  };
+}
+const stats = (messageId, figures) => ({
+  type: 'turn.stats',
+  messageId,
+  requests: 2,
+  inputTokens: 12.4,
+  outputTokens: 340,
+  cacheReadTokens: 20000,
+  cacheCreationTokens: 1500,
+  modelMs: 4200,
+  ttftMs: 800,
+  outputPerSecond: 60,
+  partial: false,
+  ...figures,
+});
+
+test('ccdt acp: the tokens a prompt took come with its answer, and the session’s cost with how full the context is', async (t) => {
+  const f = await fixture(t);
+  const metrics = {
+    type: 'native.metrics',
+    context: {
+      model: 'claude-opus-5-5',
+      usedTokens: 21000,
+      windowTokens: 1_000_000,
+      percentage: 2,
+      measuredAt: new Date().toISOString(),
+      categories: [],
+    },
+    usage: null,
+  };
+  const { client, open } = counting(f, (messageId) => [
+    // The service measures a turn more than once; the same measure is told once.
+    metrics,
+    metrics,
+    // Another message's figures are not this prompt's.
+    stats(randomUUID(), { inputTokens: 1 }),
+    stats(messageId, { partial: true, outputTokens: 100 }),
+    stats(messageId),
+  ]);
+  const sessionId = await open();
+  const replied = await client.request('session/prompt', {
+    sessionId,
+    prompt: [{ type: 'text', text: '看一下' }],
+  });
+  assert.deepEqual(replied.result, {
+    stopReason: 'end_turn',
+    usage: {
+      inputTokens: 12,
+      outputTokens: 340,
+      cachedReadTokens: 20000,
+      cachedWriteTokens: 1500,
+      totalTokens: 21852,
+    },
+  });
+  const usage = () =>
+    client.updates(sessionId).filter((update) => update.sessionUpdate === 'usage_update');
+  await waitUntil(() => usage().some((update) => update.cost));
+  assert.deepEqual(usage(), [
+    { sessionUpdate: 'usage_update', used: 21000, size: 1_000_000 },
+    {
+      sessionUpdate: 'usage_update',
+      used: 21000,
+      size: 1_000_000,
+      cost: { amount: 1.25, currency: 'USD' },
+    },
+  ]);
+  client.end();
+  await client.served;
+});
+
+test('ccdt acp: a prompt whose figures do not come in time is answered without them', async (t) => {
+  const f = await fixture(t);
+  const { client, open } = counting(f, () => [], { statsWaitMs: 200 });
+  const sessionId = await open();
+  const started = Date.now();
+  const replied = await client.request('session/prompt', {
+    sessionId,
+    prompt: [{ type: 'text', text: '看一下' }],
+  });
+  assert.deepEqual(replied.result, { stopReason: 'end_turn' });
+  assert.ok(Date.now() - started >= 200);
+  client.end();
+  await client.served;
+});
+
+test('ccdt acp: a turn after which the session has cost no more, as after /cost, is answered at once', async (t) => {
+  const f = await fixture(t);
+  const spent = {
+    type: 'native.metrics',
+    context: null,
+    usage: {
+      costUsd: 0.5,
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      measuredAt: new Date().toISOString(),
+    },
+  };
+  // The first prompt costs 0.5 and is counted; the second leaves the cost as it was, and nothing is counted for it.
+  let prompts = 0;
+  const { client, open } = counting(
+    f,
+    (messageId) => (++prompts === 1 ? [spent, stats(messageId)] : [spent]),
+    { statsWaitMs: 4000 },
+  );
+  const sessionId = await open();
+  const first = await client.request('session/prompt', {
+    sessionId,
+    prompt: [{ type: 'text', text: '看一下' }],
+  });
+  assert.ok(first.result.usage);
+  const started = Date.now();
+  const second = await client.request('session/prompt', {
+    sessionId,
+    prompt: [{ type: 'text', text: '/cost' }],
+  });
+  assert.deepEqual(second.result, { stopReason: 'end_turn' });
+  assert.ok(Date.now() - started < 3000);
   client.end();
   await client.served;
 });

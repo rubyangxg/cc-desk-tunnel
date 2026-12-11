@@ -24,7 +24,7 @@ curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/
 
 安全软件把这一行命令判为可疑脚本时，可以先把脚本下载下来看过再运行，或按下面的[手动安装](#手动安装)，见[杀毒软件与 SmartScreen](troubleshooting.md#杀毒软件与-smartscreen)。
 
-`ccdt` 要与服务端**同一版本**。脚本默认装最新的正式版；服务端是别的版本时，先指定版本再运行，例如：
+安装与服务端**同一版本**的 `ccdt` 可以使用该版本的全部功能。脚本默认装最新的正式版；服务端是别的版本时，先指定版本再运行，例如：
 
 ```powershell
 $env:CCDT_VERSION = '0.3.9'; irm https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.ps1 | iex
@@ -34,7 +34,7 @@ $env:CCDT_VERSION = '0.3.9'; irm https://github.com/rubyangxg/cc-desk-tunnel/rel
 curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/install-ccdt.sh | CCDT_VERSION=0.3.9 sh
 ```
 
-装错了版本也不要紧：连接时 `ccdt` 会提示版本不一致，并问你是否换成服务端的版本。设置 `CCDT_DOWNLOAD_ONLY=1` 时，脚本只把校验过的包解压到当前目录，不安装。
+两端协议不兼容时，`ccdt` 会在连接时提示是否换成服务端的版本。设置 `CCDT_DOWNLOAD_ONLY=1` 时，脚本只把校验过的包解压到当前目录，不安装。
 
 ### 手动安装
 
@@ -82,6 +82,8 @@ ccdt login
 
 可以登录几个服务端，凭据各自保存；登录新的不会替换已有的。不指定时，`ccdt` 连接**上一次连接的**服务端，连接时会显示它的名字（图形客户端里的连接名，没有时是主机名）。从服务端经执行通道在这台电脑上运行的命令带有环境变量 `CC_DESK_TUNNEL_SERVICE`：`ccdt` 默认跟随它，且不改写用户的“当前服务端”（`--server`、`-s` 仍然优先）；没有登录那个服务端时会直接报错，需要用 `--server` 指定。
 
+服务端在图形客户端的“设置 › 服务端标识”里起了名、选了颜色和图标时，`ccdt` 打开会话的那一行以它的颜色和图标开头，终端窗口或标签页的标题前面带上它的名字（Claude Code 设置的标题照常显示在后面），几个服务端的终端开在一起也分得清。
+
 | 命令 | 作用 |
 | --- | --- |
 | `ccdt -s`，如 `ccdt -s -r` | 先用方向键选服务端，再做后面的事；选中的成为之后默认连接的 |
@@ -126,7 +128,7 @@ ccdt login
 
 ## 保持在线
 
-`ccdt online` 不开终端，只让这台电脑在线：登录服务端、启动本机的 SSH 服务和执行通道，然后一直等着，断线自动重连（间隔逐渐拉长，最长一分钟），按 Ctrl+C 结束。它在线期间，你的会话（图形客户端、浏览器或别处的 `ccdt` 里的）都能让 Claude 在这台电脑上执行命令，与图形客户端开着时相同；凭据被拒或版本不一致时它会退出。
+`ccdt online` 不开终端，只让这台电脑在线：登录服务端、启动本机的 SSH 服务和执行通道，然后一直等着，断线自动重连（间隔逐渐拉长，最长一分钟），按 Ctrl+C 结束。它在线期间，你的会话（图形客户端、浏览器或别处的 `ccdt` 里的）都能让 Claude 在这台电脑上执行命令，与图形客户端开着时相同；凭据被拒或协议不兼容时它会退出。
 
 同一台电脑对同一服务端只用一条执行通道，图形客户端优先，其次 `ccdt online`：它们连着时，在这台电脑上打开 `ccdt` 会话不再自己启动 SSH 服务，直接用它们的通道，所以进入得更快；图形客户端开着时 `ccdt online` 也只登录不开通道，它自己还持有后台服务时除外。持有通道的一方中途退出了，其余的在几秒内自动换成自己的通道，Claude Code 照常运行。
 
@@ -208,7 +210,8 @@ ccdt mcp remove playwright                                         # 删除（�
 ccdt -p "修复登录页的报错"                      # 当前目录的项目里新建会话，这一轮结束后输出 Claude 的回复
 ccdt -p -c "再补上测试"                          # 接这个项目最近的会话；-r <会话 ID> 接指定会话
 ccdt -p "整理文档" --bg                          # 发出后立即返回会话 ID
-ccdt -p "…" --output-format json                # 一个 JSON：{"session_id","state","result","is_error","approval"?}
+ccdt -p -r <会话> "再跑一遍测试" --queue          # 排进队列：前面的这一轮做完后作为新的一轮发出，等的是它那一轮
+ccdt -p "…" --output-format json                # 一个 JSON：{"session_id","state","result","is_error","approval"?,"queued"?}
 ccdt -p "…" --permission-mode acceptEdits --model sonnet --effort high
 ```
 
@@ -218,7 +221,7 @@ ccdt -p "…" --permission-mode acceptEdits --model sonnet --effort high
 | --- | --- |
 | `ccdt status <会话>` | 在做什么、在等什么、任务清单做到哪 |
 | `ccdt wait <会话> [--timeout 秒]` | 等到这一轮结束，或 Claude 等人批准、回答，或 ccdt 终端在等确认 |
-| `ccdt tell <会话> "补充"` | 追加指示：Claude 正在做时加进这一轮，用来中途纠偏；会话开在 ccdt 终端里时发进那个终端 |
+| `ccdt tell <会话> "补充"` | 追加指示：Claude 正在做时加进这一轮，用来中途纠偏；会话开在 ccdt 终端里时发进那个终端。加 `--queue` 改为排队 |
 | `ccdt approve <会话>` · `ccdt deny <会话> ["意见"]` | 批准或拒绝 Claude 等待的请求，再等到它下次停下；计划被拒时，意见是让它怎么改 |
 | `ccdt answer <会话> "答案1" ["答案2" …]` | 按顺序回答 Claude 的提问，多选用逗号隔开，再等到它下次停下 |
 | `ccdt logs <会话> [--last N]` | 最近的对话和工具调用 |
@@ -228,13 +231,14 @@ ccdt -p "…" --permission-mode acceptEdits --model sonnet --effort high
 
 - **审批交给调用方**：Claude 请求批准或提问时，`ccdt -p` 和 `ccdt wait` 停下来（退出码 2），把要批准什么、为什么一并输出，由调用方用 `approve`、`deny`、`answer` 处理。这三个命令回复后像 `ccdt -p` 一样接着等到 Claude 再停下，输出和退出码相同，等待期间提供这台电脑的执行通道；加 `--bg` 只回复不等。图形客户端里同时也能处理，谁先回答算谁的。不想被问，派发时带 `--permission-mode`。
 - **会话开在 ccdt 终端里**：`tell`、`-p -r` 和 `ccdt acp` 像在终端里输入一样把话发进去（经服务端的“发到终端”，和图形客户端一样；开头的 `!` 当普通文字，不会让 Claude Code 当作 shell 命令执行）；Claude 正在做时，Claude Code 把它加进这一轮，和在终端里输入的一样，`tell` 的 JSON 里 `joined` 为 `true`。`wait` 和 `-p` 等到 Claude 说完这一轮，输出它最后的话；终端在等确认时状态是 `awaiting_terminal`（退出码 2），要在终端里处理。发给空闲的终端时，`tell` 和 `-p` 等 Claude Code 开始处理才往下走，紧接着的 `wait` 等的就是这一轮。
+- **排队**：`tell` 和 `-p` 加 `--queue`，消息进会话的队列（和图形客户端里排队的是同一个），等正在进行的这一轮和排在前面的都做完，再作为新的一轮发出；会话空闲、队列为空时立即发出。`-p --queue` 等的是它自己那一轮。停止、出错或服务重启后队列暂停，这条还没发时 `-p` 返回 `queue_paused`，在图形客户端点“继续”接着发；被撤回或删除时返回 `withdrawn`，两者退出码都是 4。结果和 `status --json` 里的 `queued`（`{"count","paused"}`）是会话队列里还排着的；`wait` 返回 `completed` 时队列里还有的，会紧接着开新的一轮。
 - **长任务**：调用方把 `ccdt -p` 放进自己的后台任务里运行，结束时它的工具就会通知它；或者用 `--bg` 发出，之后 `ccdt wait`。Claude 这一轮结束、只剩它启动的后台任务时，状态是 `background`：后台任务结束后 Claude 会自动接着做，`ccdt wait` 可以等到那时。
 - **执行通道**：任务在会话所在的电脑上执行，新建的会话就是运行 `ccdt` 的这台。`ccdt -p`、`wait`、`tell` 等待期间自己提供这台电脑的执行通道；用 `--bg` 发出后就退出的，要有图形客户端或 `ccdt online` 开着，否则服务端只等 5 分钟。
 - **多个服务端**：从服务端发到这台电脑的命令里，`ccdt` 默认连接那个服务端，且不改写用户的当前服务端；`--server` 仍可指定其他服务端。没有登录来源服务端时会直接报错，不做回退连接，须用 `--server` 指定。
 
 ### ACP
 
-`ccdt acp` 让 `ccdt` 作为 [Agent Client Protocol](https://agentclientprotocol.com) 的 agent 运行，经标准输入输出通信。会说 ACP 的编辑器和 agent 工具（Zed、JetBrains、[acpx](https://github.com/openclaw/acpx) 等）把它配成 agent 命令，就能像使用本地 agent 一样使用服务端上的 Claude：会话在启动目录对应的项目里新建，也可以加载已有会话（回放最近一页记录）；回复和工具调用逐条显示；审批作为权限请求交给客户端；发送的图片（PNG、JPEG、GIF、WebP，单张不超过 20 MB）保存在这台电脑 `ccdt` 配置目录下的 `pasted/` 中（7 天后自动清理），以加引号的路径写入消息由 Claude 经执行通道读取；提示超过一条消息的 16,000 字时，编辑器附带的文件内容也各存一份、只在消息里写路径，你自己写的话照常留在消息里，只有这部分本身就超长时才整段存成文件（每份不超过 20 MB），与图形客户端粘贴截图一致（会话在另一台电脑上时，路径后注明这台电脑的名字，Claude 到这台电脑上读），工具结果里包含的图片也会以 ACP 图片块回传给客户端；每轮结束后的上下文用量以 ACP 的 `usage_update` 交给客户端（载入会话时给出最近一次的）。模型、推理强度和审批模式作为会话选项（ACP 的 session config options）给出，客户端显示成选择器：模型列表就是图形客户端里的那份，取自 Claude Code，这个 `ccdt acp` 进程里第一次新建会话时读一次（要几秒）；选的模型和强度存在会话上，和在窗口里选的一样，在窗口里改了也会同步到客户端。只认会话模式的旧客户端照常能切换审批模式。
+`ccdt acp` 让 `ccdt` 作为 [Agent Client Protocol](https://agentclientprotocol.com) 的 agent 运行，经标准输入输出通信。会说 ACP 的编辑器和 agent 工具（Zed、JetBrains、[acpx](https://github.com/openclaw/acpx) 等）把它配成 agent 命令，就能像使用本地 agent 一样使用服务端上的 Claude：会话在启动目录对应的项目里新建，也可以加载已有会话（回放最近一页记录）；回复和工具调用逐条显示；审批作为权限请求交给客户端；发送的图片（PNG、JPEG、GIF、WebP，单张不超过 20 MB）保存在这台电脑 `ccdt` 配置目录下的 `pasted/` 中（7 天后自动清理），以加引号的路径写入消息由 Claude 经执行通道读取；提示超过一条消息的 16,000 字时，编辑器附带的文件内容也各存一份、只在消息里写路径，你自己写的话照常留在消息里，只有这部分本身就超长时才整段存成文件（每份不超过 20 MB），与图形客户端粘贴截图一致（会话在另一台电脑上时，路径后注明这台电脑的名字，Claude 到这台电脑上读），工具结果里包含的图片也会以 ACP 图片块回传给客户端；每轮结束后的上下文用量以 ACP 的 `usage_update` 交给客户端（载入会话时给出最近一次的），同时带上会话累计的估算费用（`cost`，美元；与图形客户端的会话统计相同，是 Claude Code 按 API 价格的估算，不是订阅的实际扣费）；这一轮用了多少 token 放在这一轮回复的 `usage` 里：`inputTokens` 只算没命中缓存的输入，缓存读取和写入分别是 `cachedReadTokens`、`cachedWriteTokens`，`totalTokens` 是这四项之和，包括子 agent 的请求。服务端在这一轮结束后一两秒才汇总好这些数，回复会等它，最多 5 秒，等不到就不带；会话开在 `ccdt` 终端里时没有这项。模型、推理强度和审批模式作为会话选项（ACP 的 session config options）给出，客户端显示成选择器：模型列表就是图形客户端里的那份，取自 Claude Code，这个 `ccdt acp` 进程里第一次新建会话时读一次（要几秒）；选的模型和强度存在会话上，和在窗口里选的一样，在窗口里改了也会同步到客户端。只认会话模式的旧客户端照常能切换审批模式。
 
 ```json
 // acpx：项目目录里的 .acpxrc.json，之后 acpx ccdt "任务"、acpx ccdt exec "任务"
@@ -248,7 +252,9 @@ Windows 上 acpx 只接受可执行文件，写 `ccdt` 自带的 node 和脚本�
 { "agent_servers": { "CC Desk Tunnel": { "type": "custom", "command": "ccdt", "args": ["acp"] } } }
 ```
 
-与 ACP 的差别：ACP 没有“提问”，Claude 提问时问题作为回复文字显示、这一轮结束，下一条消息就是回答；ACP 不能往进行中的一轮追加内容，要纠偏就取消后重发（图形客户端照常可以插话）；客户端传来的 MCP 服务暂不连接。
+编辑器新建或载入会话时，可以提供 MCP 服务（stdio、Streamable HTTP 或 SSE），仅供该会话中的 Claude 使用；编辑器连着期间，在图形客户端或浏览器里打开同一会话，Claude 也能用到它们。每次载入会话时，编辑器给出的清单会替换原先的清单。关闭会话或断开编辑器连接时，这批服务随之撤销。请求头与环境变量只保存在运行 `ccdt acp` 的电脑内存中。服务端本机的会话不接入编辑器提供的服务，只用服务端自己的 MCP 配置。
+
+与 ACP 的差别：Claude 提问时，客户端支持表单（ACP 的 elicitation）就用表单问，一个问题一栏，单选、多选或自己填写，答完这一轮接着进行；不支持表单的客户端，问题作为回复文字显示、这一轮结束，下一条消息就是回答；ACP 不能往进行中的一轮追加内容，要纠偏就取消后重发（图形客户端照常可以插话）。
 
 ## 设置
 
@@ -266,7 +272,7 @@ Windows 上 acpx 只接受可执行文件，写 `ccdt` 自带的 node 和脚本�
 
 进入 Claude Code 之前和退出之后，服务端有新版本时 `ccdt` 会提示一行；终端开着时，`ccdt` 和图形客户端一样，至少每小时请服务端查一次新版本。`ccdt upgrade --check` 立即查一次。
 
-`ccdt` 只能连接与自己同一版本的服务端。版本不一致时，在终端里运行的 `ccdt` 会直接问是否升级；也可以运行 `ccdt upgrade`，它依次做两件事：
+两端协议不兼容时，在终端里运行的 `ccdt` 会直接问是否升级；也可以运行 `ccdt upgrade`，它依次做两件事：
 
 1. **服务端**：有更新的正式版本时，先问你是否升级（`--yes` 不问），确认后服务端下载并安装新版本，然后重启，约一分钟后可以重新连接。这和图形客户端“设置 → 关于与更新”里的升级相同：有会话正在运行（正在回答、等你确认，或终端里的 Claude Code 正在执行）时，`ccdt` 列出这些会话，可以选择强行升级，正在运行的会被中断（`--force` 直接强行升级）；只是开着终端、或在等后台任务的，不挡升级，它们随重启结束，会话本身保留。服务端是 个人版 0.4.53 及更早的版本时，开着的终端和后台任务也会挡住升级，不能强行升级；需要更新镜像的版本，会提示在服务器上执行 `sudo cc-desk-tunnel upgrade`。服务端比这个 `ccdt` 新时，跳过这一步。
 2. **`ccdt` 自己**：从发布页下载与服务端相同版本的包，按发布页的 `SHA256SUMS` 校验后，用包里的安装脚本装到原来的位置。其他开着的 `ccdt` 窗口不影响安装，关掉重开就是新版本。服务端比 `ccdt` 旧、又没有升级时，`ccdt` 换回服务端的版本，个人版最早到 0.4.48（含运行中覆盖更新与中文 Windows PowerShell 编码修复）；更旧版本需手动安装。
@@ -303,7 +309,7 @@ Windows 上 acpx 只接受可执行文件，写 `ccdt` 自带的 node 和脚本�
 - Linux（x64）：在一台没有图形界面、经 SSH 登录的 Ubuntu 上，用 GitHub 打出的包验证过安装、登录（系统密钥服务用不了时凭据存进设置文件）、新建与选择会话、Claude 的命令经执行通道在这台电脑上运行、终端状态与每一轮的导入、服务端断开 50 秒后接回、关窗口即结束。arm64 的包在 GitHub 的 arm64 机器上打包、安装并启动过。
 - macOS：打包、安装脚本与安装后的启动，钥匙串的保存与读取，以及在真实终端里按键原样传过去（Ctrl+C 交给 Claude Code，不结束 `ccdt`）、窗口尺寸传过去，都在 GitHub 的 Mac 上检查；手头没有 Mac，需要有人操作的部分（连接真实服务端、在“终端”或 iTerm2 里使用、关窗口）没有实际用过。执行通道是与 macOS 图形客户端同一套代码。
 
-- 供程序和其他 agent 使用（`ccdt -p` 与跟进命令、`ccdt acp`）：在离线模拟服务上有自动测试，覆盖派发、续接、事件流输出、工具审批、按顺序回答提问、退回计划、停止、超时，以及 ACP 的新建与加载会话、逐条回复、权限请求、切换模式、模型与推理强度的选项、图片提示保存与清理、工具返回的图片块。在 Windows 上连接真实部署验证过：`ccdt -p` 得到回复；“每次询问”模式下停在审批，`approve` 后接着拿到结果；`--bg` 发出后 `tell` 中途改了指令，Claude 照新指令完成；用 acpx 0.22 经 `ccdt acp` 一次性和持久会话各跑通，权限请求的拒绝和批准都生效；`ccdt acp` 第一次新建会话时给出了账号可用的模型和各自的推理强度，选择后存在会话上。在 Linux 上用真实的 Claude Code（接第三方模型）验证过：Claude 经 ccdt 的执行通道在这台电脑上运行命令，`approve`、`deny`、`answer` 回复后接着拿到结果，`ccdt online` 开着时 `--bg`、`tell`、`stop` 生效，acpx 经 `ccdt acp` 的批准和拒绝生效。在 macOS 上连接真实部署验证过 `ccdt acp` 发送 PNG（图文混排）与 JPEG（纯图片）提示由远端 Claude 经执行通道读取并准确识别内容，以及 `Read` 工具结果和 `session/load` 回放以 ACP 图片块回传。Zed 和 JetBrains 没有实际接入过。
+- 供程序和其他 agent 使用（`ccdt -p` 与跟进命令、`ccdt acp`）：在离线模拟服务上有自动测试，覆盖派发、续接、事件流输出、工具审批、按顺序回答提问、退回计划、停止、超时，以及 ACP 的新建与加载会话、逐条回复、权限请求、提问表单（以及不支持表单时的文字提问）、切换模式、模型与推理强度的选项、图片提示保存与清理、工具返回的图片块。在 Windows 上连接真实部署验证过：`ccdt -p` 得到回复；“每次询问”模式下停在审批，`approve` 后接着拿到结果；`--bg` 发出后 `tell` 中途改了指令，Claude 照新指令完成；用 acpx 0.22 经 `ccdt acp` 一次性和持久会话各跑通，权限请求的拒绝和批准都生效；`ccdt acp` 第一次新建会话时给出了账号可用的模型和各自的推理强度，选择后存在会话上。在 Linux 上用真实的 Claude Code（接第三方模型）验证过：Claude 经 ccdt 的执行通道在这台电脑上运行命令，`approve`、`deny`、`answer` 回复后接着拿到结果，`ccdt online` 开着时 `--bg`、`tell`、`stop` 生效，acpx 经 `ccdt acp` 的批准和拒绝生效。在 macOS 上连接真实部署验证过 `ccdt acp` 发送 PNG（图文混排）与 JPEG（纯图片）提示由远端 Claude 经执行通道读取并准确识别内容，以及 `Read` 工具结果和 `session/load` 回放以 ACP 图片块回传。Zed 和 JetBrains 没有实际接入过。
 
 ## 致谢
 

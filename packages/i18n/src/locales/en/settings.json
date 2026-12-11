@@ -16,6 +16,37 @@
     "heading": "Connection waits",
     "resetDetail": "Takes effect on the next connection; no need to change while connecting works"
   },
+  "claudeVersions": {
+    "heading": "Claude Code version",
+    "intro": "Besides the bundled version you can install one custom version, and choose which one conversations and terminals use. Changes apply to sessions started afterwards.",
+    "unavailable": "This installation runs only the bundled version.",
+    "bundled": "Bundled version",
+    "bundledDetail": "Released and tested with this service",
+    "custom": "Custom version",
+    "customDetail": "Not tested with this service; switch back to the bundled version if something goes wrong",
+    "none": "Not installed",
+    "remove": "Uninstall",
+    "latest": "Newest upstream",
+    "latestDetail": "The newest version on npm is {{version}}",
+    "latestUnknown": "Not looked up yet",
+    "checking": "Looking up the newest version…",
+    "installLatest": "Install newest",
+    "installVersion": "Install {{version}}",
+    "upToDate": "Up to date",
+    "specific": "Install a version",
+    "specificDetail": "Replaces the custom version there is",
+    "install": "Install",
+    "installing": "Installing {{version}}; this takes a few minutes",
+    "chat": "Conversations use",
+    "chatDetail": "Sessions in the client and the browser",
+    "terminal": "Terminals use",
+    "terminalDetail": "Terminal sessions opened with ccdt",
+    "bundledOption": "Bundled {{version}}",
+    "customOption": "Custom {{version}}",
+    "installed": "Installed {{version}}",
+    "installingState": "Installing",
+    "specificPlaceholder": "e.g. {{version}}"
+  },
   "idle": {
     "enabled": {
       "title": "Auto compaction",
@@ -228,6 +259,10 @@
       "name": "MCP (this computer)",
       "words": "MCP tools stdio Streamable HTTP SSE local Playwright browser server ccdt"
     },
+    "browser": {
+      "name": "Built-in browser",
+      "words": "browser web page search engine links downloads uploads cookie sign in import Chrome sites access history clear debugging protocol CDP Claude"
+    },
     "mcpBrowser": {
       "name": "Computer MCPs",
       "words": "MCP tools computers status local read-only ccdt"
@@ -279,6 +314,10 @@
     "usage": {
       "name": "Plan usage",
       "words": "subscription usage quota period stats reset auto read quota"
+    },
+    "identity": {
+      "name": "Service identity",
+      "words": "name colour color icon avatar mark tell apart several services containers window title ccdt terminal tab"
     },
     "document": {
       "name": "Shared document",
@@ -550,6 +589,7 @@
       "newSession": "New session",
       "settings": "Open settings",
       "find": "Find in conversation",
+      "queueSend": "Send the other way while Claude works",
       "cycleMode": "Switch approval mode",
       "toggleFiles": "Open or close the file panel",
       "zoomIn": "Zoom in",
@@ -755,6 +795,29 @@
     "badge": "Show a badge at the icon’s top right",
     "badgeText": "Badge text",
     "badgeHint": "Up to 3 characters"
+  },
+  "identity": {
+    "intro": "With several services in use at once, a name, colour and icon tell them apart: at the top left of the window, in a strip along its top, in its title and in the tab of a ccdt terminal.",
+    "name": "Name",
+    "namePlaceholder": "e.g. M2-dev",
+    "color": "Colour",
+    "colors": {
+      "violet": "Violet",
+      "blue": "Blue",
+      "cyan": "Cyan",
+      "green": "Green",
+      "lime": "Lime",
+      "yellow": "Yellow",
+      "orange": "Orange",
+      "red": "Red",
+      "pink": "Pink",
+      "gray": "Grey"
+    },
+    "mark": "Icon",
+    "markDetail": "One or two letters or an emoji; empty takes the name’s first letter",
+    "previewWhere": "Top left of the window",
+    "save": "Save",
+    "clear": "Remove identity"
   },
   "context": {
     "upgradeForCompaction": "Upgrade the service to configure automatic compaction."

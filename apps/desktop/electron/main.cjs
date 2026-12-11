@@ -90,6 +90,9 @@ const ownsInstance = app.requestSingleInstanceLock({ leaving }) && !leaving;
 // Chromium shader cache even during their short startup; normal profiles remain isolated.
 if (!ownsInstance) app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 if (!ownsInstance) app.quit();
+if (process.platform === 'win32')
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 function showWindow() {
   const window = BrowserWindow.getAllWindows()[0];
   if (!window) return;
@@ -1107,7 +1110,11 @@ connections.snapshotLegacyProjects(base);
 const sharedKeys = ['prefs', 'projects'];
 const snapshot = (key) =>
   key === 'connections'
-    ? connections.list(base)
+    ? connections.list(base).map((entry) => ({
+        ...entry,
+        label: connections.labelOf(base, entry),
+        identity: connections.identityOf(base, entry.id),
+      }))
     : key === 'busy'
       ? connections.busy(base, connectionId)
       : connections.readShared(base, key);
@@ -1291,6 +1298,11 @@ handle('connections:remove', (_event, id) => {
   connections.remove(base, String(id));
   takeShared();
   return listed();
+});
+handle('identity:set', (_event, identity) => {
+  if (!connectionId) return;
+  connections.saveIdentity(base, connectionId, identity ?? null);
+  takeShared();
 });
 handle('app:quit', (_event, all) => {
   void (async () => {

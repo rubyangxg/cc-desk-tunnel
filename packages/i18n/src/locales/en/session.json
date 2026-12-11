@@ -278,6 +278,10 @@
     "label": "Task list",
     "progress": "Tasks {{done}}/{{count}}"
   },
+  "queue": {
+    "recoverConfirm": "First confirm that no other server is running a handoff session. After a restore the original messages stay paused and are not sent automatically; you can inspect, delete or continue the queue. Restore the original queue?",
+    "alreadyForwarded": "A handoff session was found. Go to the current session instead of restoring the original queue."
+  },
   "composer": {
     "fileOn": " (on the computer “{{name}}”)",
     "message": "Message",
@@ -294,7 +298,7 @@
     "placeholder": "Ask anything…",
     "addFiles": "Add files: put their paths in the message",
     "stop": "Stop",
-    "continue": "Continue from the last turn",
+    "continue": "Continue",
     "send": "Send message",
     "contextUsed": "{{percent}}% used",
     "tooLong": "The message is over {{limit}} characters; shorten it to send",
@@ -532,9 +536,5 @@
     "done_one": "{{count}} file synced; it takes effect from the next message.",
     "done_other": "{{count}} files synced; they take effect from the next message.",
     "separator": ", "
-  },
-  "queue": {
-    "recoverConfirm": "First confirm that no other server is running a handoff session. After a restore the original messages stay paused and are not sent automatically; you can inspect, delete or continue the queue. Restore the original queue?",
-    "alreadyForwarded": "A handoff session was found. Go to the current session instead of restoring the original queue."
   }
 }

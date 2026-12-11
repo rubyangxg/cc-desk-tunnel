@@ -7,6 +7,8 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { useT } from './i18n.ts';
+import type { ServiceIdentity } from '@cc-desk-tunnel/protocol';
+import { IdentityMark } from './identity.tsx';
 import type { MenuPosition } from './ui.tsx';
 
 export type Page = 'chat' | 'schedules' | 'settings' | 'help';
@@ -21,6 +23,7 @@ export default function Rail({
   openUpdate,
   openSettings,
   accountPool,
+  identity,
 }: {
   page: Page;
   schedules?: boolean;
@@ -29,6 +32,12 @@ export default function Rail({
   openUpdate: (position: MenuPosition) => void;
   openSettings: (position: MenuPosition) => void;
   accountPool?: () => void;
+  // The service this window is connected to, at the top: its identity when published.
+  identity?: {
+    identity: ServiceIdentity | null;
+    label: string;
+    open: (position: MenuPosition) => void;
+  };
 }) {
   const t = useT();
   const beside = (element: HTMLElement): MenuPosition => {
@@ -58,6 +67,20 @@ export default function Rail({
         </button>
       )}
       <span className="rail-space" />
+      {identity && (
+        <button
+          type="button"
+          className="rail-identity"
+          title={identity.identity?.name ?? identity.label}
+          aria-label={t('nav:identity.button', { name: identity.identity?.name ?? identity.label })}
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            identity.open({ x: box.right + 6, y: box.top });
+          }}
+        >
+          <IdentityMark identity={identity.identity} label={identity.label} />
+        </button>
+      )}
       {accountPool && (
         <button
           type="button"

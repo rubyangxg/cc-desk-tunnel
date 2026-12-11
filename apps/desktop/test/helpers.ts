@@ -110,3 +110,8 @@ export async function signInWindow(application: ElectronApplication) {
   await expect(page.getByRole('heading', { name: '连接代理服务', exact: true })).toBeVisible();
   return page;
 }
+
+export const testConnection = 'test0000';
+
+export const connectionDirectory = (profile: string) =>
+  resolve(profile, 'connections', testConnection);

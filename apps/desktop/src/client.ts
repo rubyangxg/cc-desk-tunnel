@@ -50,6 +50,8 @@ type DataMessage = Extract<
       | 'session.stats'
       | 'settings.state'
       | 'compaction.state'
+      | 'identity.state'
+      | 'claude.versions'
       | 'instructions.state'
       | 'session.snapshot'
       | 'web.settings.state'
@@ -70,6 +72,11 @@ type Replies = {
   'settings.update': 'settings.state';
   'compaction.get': 'compaction.state';
   'compaction.update': 'compaction.state';
+  'identity.update': 'identity.state';
+  'claude.versions.get': 'claude.versions';
+  'claude.versions.install': 'claude.versions';
+  'claude.versions.remove': 'claude.versions';
+  'claude.versions.use': 'claude.versions';
   'instructions.get': 'instructions.state';
   'instructions.update': 'instructions.state';
   'web.settings.get': 'web.settings.state';
@@ -198,6 +205,8 @@ export type ClientState = {
   // The plan quota the service holds for its account, as `ready` and each `quota` since gave it. It is the
   // account's: no session's events carry it. Kept while disconnected, as the last reading.
   quota: AccountQuota | null;
+  identity: import('@cc-desk-tunnel/protocol').ServiceIdentity | null;
+  claudeVersions: import('@cc-desk-tunnel/protocol').ClaudeVersions | null;
   accountQuotas: Record<string, AccountQuota>;
   metrics: NativeMetrics | null;
   account: AccountState | null;
@@ -250,6 +259,8 @@ export class ProxyClient {
     model: null,
     capabilities: null,
     quota: null,
+    identity: null,
+    claudeVersions: null,
     accountQuotas: {},
     metrics: null,
     account: null,
@@ -739,6 +750,7 @@ export class ProxyClient {
           accountQuotas: message.quota
             ? { [message.quota.accountId ?? 'default']: message.quota }
             : {},
+          identity: message.identity ?? null,
         });
         if (message.historyId) {
           this.disk.use(message.historyId);
@@ -848,6 +860,11 @@ export class ProxyClient {
                 accountQuotas: { ...this.state.accountQuotas, default: { rateLimits: null } },
               },
         );
+      } else if (message.type === 'identity.state') {
+        this.update({ identity: message.identity ?? null });
+      } else if (message.type === 'claude.versions') {
+        const { type: _type, ...versions } = message;
+        this.update({ claudeVersions: versions });
       } else if (message.type === 'quota') {
         const { type: _type, ...quota } = message;
         this.update({

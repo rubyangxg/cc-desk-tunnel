@@ -30,6 +30,7 @@ import {
   FolderOpen,
   FolderPlus,
   FolderSearch,
+  Globe,
   LoaderCircle,
   Maximize2,
   Minimize2,
@@ -237,6 +238,7 @@ export default function FilePanel({
   aliasOf,
   sessionFolders,
   bg,
+  web,
 }: {
   profileId?: string;
   places: FilePlace[];
@@ -262,6 +264,8 @@ export default function FilePanel({
     runningCount: number;
     request?: (BgServiceTarget & { at: number }) | null;
   };
+  // The built-in browser, which takes the panel's place: the way to it, marked while Claude is at work there.
+  web?: { open: () => void; busy: boolean };
 }) {
   const t = useT();
   const api = () => window.desktop!.filesFor?.(profileId) ?? window.desktop!.files;
@@ -1515,6 +1519,12 @@ export default function FilePanel({
           placesBar
         )}
         <span className="grow" />
+        {web && (
+          <IconButton className="browser-mode-toggle" title={t('browser:title')} onClick={web.open}>
+            <Globe />
+            {web.busy && <span className="browser-pulse" aria-hidden="true" />}
+          </IconButton>
+        )}
         {bg && (
           <IconButton
             className={`bg-mode-toggle ${bgMode ? 'active' : ''}`}

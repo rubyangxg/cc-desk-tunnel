@@ -103,16 +103,33 @@ const parse = (text) => {
     return undefined;
   }
 };
+// The questions of an AskUserQuestion call as Claude wrote them: each with its short header, whether several choices
+// may be made, and the options with what each means.
+export function questionsOf(input) {
+  const questions = parse(input)?.questions;
+  return (Array.isArray(questions) ? questions : []).map((item) => ({
+    question: typeof item?.question === 'string' ? item.question : '',
+    header: typeof item?.header === 'string' ? item.header : '',
+    multiSelect: !!item?.multiSelect,
+    options: (Array.isArray(item?.options) ? item.options : [])
+      .filter((option) => typeof option?.label === 'string')
+      .map((option) => ({
+        label: option.label,
+        description: typeof option.description === 'string' ? option.description : '',
+      })),
+  }));
+}
+
 // What Claude asks to be allowed, as a program can read it.
 function described(approval, tools) {
   const tool = tools.get(approval.toolId) ?? { name: '', input: '' };
   if (tool.name === QUESTION)
     return {
       kind: 'question',
-      questions: (parse(tool.input)?.questions ?? []).map((item) => ({
-        question: item.question,
-        options: (item.options ?? []).map((option) => option.label),
-        multiSelect: !!item.multiSelect,
+      questions: questionsOf(tool.input).map(({ question, options, multiSelect }) => ({
+        question,
+        options: options.map((option) => option.label),
+        multiSelect,
       })),
     };
   if (tool.name === PLAN) return { kind: 'plan', plan: parse(tool.input)?.plan ?? tool.input };
@@ -281,37 +298,64 @@ export const exitOf = (state) =>
     awaiting_terminal: EXIT.needsYou,
     failed: EXIT.failed,
     cancelled: EXIT.cancelled,
+    queue_paused: EXIT.cancelled,
+    withdrawn: EXIT.cancelled,
     running: EXIT.running,
   })[state] ?? EXIT.error;
 
 // Follows a session's run until it stops for someone or ends, or `timeoutMs` passes. `follow` carries what was learnt
 // over a lost connection: the caller signs in again and calls this once more with it. `past` is a stop already known,
 // such as background tasks running when the wait began, which is waited past to the next one. `onEvent` sees every
-// event and fragment as it arrives, for output that streams.
-export async function follow(service, follow, { deadline, past, onEvent } = {}) {
+// event and fragment as it arrives, for output that streams. `queued`: the message followed was put in the session's
+// queue, and may wait there behind a pause or be taken out of it before it goes.
+export async function follow(service, follow, { deadline, past, onEvent, queued } = {}) {
   const stop = () => {
-    const found = follow.stopped(service.sessions.get(follow.sessionId)?.activeRun ?? null);
-    return found && found.state !== past ? found : undefined;
+    const session = service.sessions.get(follow.sessionId);
+    const found = follow.stopped(session?.activeRun ?? null);
+    if (found && found.state !== past) return found;
+    if (queued && !follow.started && session?.queued?.paused) return { state: 'queue_paused' };
+  };
+  // Nothing waits in the queue and nothing runs, yet the message never went.
+  const gone = () => {
+    const session = service.sessions.get(follow.sessionId);
+    return queued && !follow.started && !session?.queued && !session?.activeRun;
   };
   let wake;
+  // The session as the service said it anew, which may come in the same read as the page and is newer than the page's.
+  let updated = false;
+  const read = async (each) => {
+    updated = false;
+    const snapshot = await catchUp(service, follow, each);
+    if (snapshot?.session && !updated) service.sessions.set(snapshot.session.id, snapshot.session);
+  };
   const listen = (message) => {
     if (message.type === 'session.event' && message.event.sessionId === follow.sessionId) {
       if (follow.apply(message.event)) onEvent?.(message.event.payload, false);
       wake?.();
     } else if (message.type === 'session.fragment' && message.sessionId === follow.sessionId)
       onEvent?.(message.payload, true);
-    else if (message.type === 'session.updated' && message.session.id === follow.sessionId)
+    else if (message.type === 'session.updated' && message.session.id === follow.sessionId) {
+      updated = true;
       wake?.();
+    }
   };
   service.on('message', listen);
   try {
-    const snapshot = await catchUp(service, follow, (event, live) => {
+    await read((event, live) => {
       if (live) onEvent?.(event.payload, false);
     });
-    if (snapshot?.session) service.sessions.set(snapshot.session.id, snapshot.session);
+    // Whether what looks gone was read again from the start, where the message may be under way after all.
+    let checked = false;
     for (;;) {
       const found = stop();
       if (found) return found;
+      if (gone()) {
+        if (checked) return { state: 'withdrawn' };
+        checked = true;
+        await read((event) => onEvent?.(event.payload, false));
+        continue;
+      }
+      checked = false;
       if (deadline !== undefined && Date.now() >= deadline) return { state: 'running' };
       await new Promise((resolve, reject) => {
         const timer =

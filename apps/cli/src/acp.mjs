@@ -5,7 +5,8 @@ import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { MESSAGE_LIMIT, TaskList, terminalStatuses, toolPictures } from '@cc-desk-tunnel/protocol';
-import { Follow, catchUp, findSession } from './agent.mjs';
+import { AcpMcps } from './acp-mcp.mjs';
+import { Follow, catchUp, findSession, questionsOf } from './agent.mjs';
 import { t } from './i18n.mjs';
 
 // `ccdt acp`: Claude Code on the service as an agent of the Agent Client Protocol (agentclientprotocol.com), over
@@ -351,14 +352,77 @@ export function promptLength(blocks = []) {
   return length;
 }
 
+// What the service takes for a question and its answer (`approval.reply`).
+const QUESTION_LIMIT = 2000;
+const ANSWER_LIMIT = 4000;
+
+// Claude's questions as an ACP form: a field each, one choice, several, or words of the user's own where Claude gave
+// no options. None where the answers could not be told apart by question, as the service keys them.
+function questionForm(questions) {
+  const texts = questions.map((item) => item.question);
+  if (
+    !texts.length ||
+    texts.some((question) => !question.trim() || question.length > QUESTION_LIMIT) ||
+    new Set(texts).size < texts.length
+  )
+    return undefined;
+  const one = questions.length === 1;
+  const fields = questions.map((item, index) => {
+    const choices = [...new Map(item.options.map((option) => [option.label, option])).values()].map(
+      ({ label, description }) => ({
+        const: label,
+        title: label,
+        ...(description ? { description } : {}),
+      }),
+    );
+    const field = {
+      title: item.header || t('cli:acp.question', { number: index + 1 }),
+      ...(one ? {} : { description: item.question }),
+    };
+    return [
+      `q${index}`,
+      !choices.length
+        ? { type: 'string', ...field, minLength: 1, maxLength: ANSWER_LIMIT }
+        : item.multiSelect
+          ? { type: 'array', ...field, minItems: 1, items: { anyOf: choices } }
+          : { type: 'string', ...field, oneOf: choices },
+    ];
+  });
+  return {
+    message: one ? texts[0] : t('cli:acp.questions', { number: texts.length }),
+    requestedSchema: {
+      type: 'object',
+      properties: Object.fromEntries(fields),
+      required: fields.map(([key]) => key),
+    },
+  };
+}
+
+// The form as filled in, as the answers Claude reads, keyed by question; several choices are joined with commas, as
+// `ccdt answer` takes them. None where any is missing or more than the service takes.
+function answersOf(questions, content) {
+  if (!content || typeof content !== 'object') return undefined;
+  const answers = questions.map((item, index) => {
+    const value = content[`q${index}`];
+    return [item.question, Array.isArray(value) ? value.join(', ') : value];
+  });
+  return answers.every(
+    ([, answer]) => typeof answer === 'string' && answer.trim() && answer.length <= ANSWER_LIMIT,
+  )
+    ? Object.fromEntries(answers)
+    : undefined;
+}
+
 export async function serveAcp(context, { input = process.stdin, output = process.stdout } = {}) {
   let service;
   let connecting;
   // The ACP sessions served, by the service's session ID which is their ID too.
   const sessions = new Map();
+  const mcps = new AcpMcps(context);
   const asked = new Map();
   // The account's models as Claude Code last gave them in any session served, for the sessions made after.
   let models = [];
+  let canElicitForm = false;
   let nextId = 1;
   const { pastedDir } = context;
   let cleanedPasted = false;
@@ -384,6 +448,7 @@ export async function serveAcp(context, { input = process.stdin, output = proces
         if (service === made) service = undefined;
       });
       service = made;
+      await mcps.sync(made);
       return made;
     })().finally(() => (connecting = undefined));
     const made = await connecting;
@@ -396,10 +461,11 @@ export async function serveAcp(context, { input = process.stdin, output = proces
   async function reached(made) {
     return adopted(made, await context.reach(made));
   }
-  function adopted(made, after) {
+  async function adopted(made, after) {
     if (after !== made) {
       after.on('message', route);
       service = after;
+      await mcps.sync(after);
     }
     return after;
   }
@@ -407,10 +473,18 @@ export async function serveAcp(context, { input = process.stdin, output = proces
   // What the service says of a session, passed on as ACP updates.
   function route(message) {
     const id = message.sessionId ?? message.event?.sessionId ?? message.session?.id;
+    if (
+      message.type === 'session.deleted' ||
+      (message.type === 'session.updated' && message.session.device?.id === service?.serverDeviceId)
+    ) {
+      if (message.type === 'session.deleted') sessions.delete(id);
+      void mcps.close(id).catch(() => {});
+    }
     const served = id && sessions.get(id);
     if (!served) return;
     if (message.type === 'session.fragment') {
       const payload = message.payload;
+      if (payload.type === 'text.delta' || payload.type === 'thinking.delta') served.spoke = true;
       if (payload.type === 'text.delta') {
         served.streamed.add(payload.messageId);
         notify(id, {
@@ -456,6 +530,8 @@ export async function serveAcp(context, { input = process.stdin, output = proces
   // none of it streamed, as when it is replayed or arrived while the connection was being made again.
   function translate(served, payload, live) {
     const id = served.id;
+    if (live && ['text.delta', 'thinking.delta', 'tool.requested'].includes(payload.type))
+      served.spoke = true;
     // Claude Code's task list is ACP's plan, given whole each time it changes.
     if (served.tasks.apply(payload))
       notify(id, {
@@ -530,12 +606,22 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       // How full the context is, as measured after a turn: ACP's usage update, which the client shows. A loaded
       // session's replay gives the last measure too.
       case 'native.metrics':
-        if (payload.context)
-          notify(id, {
-            sessionUpdate: 'usage_update',
+        if (payload.usage?.costUsd != null) served.spent = payload.usage.costUsd;
+        if (payload.context) {
+          served.context = {
             used: Math.round(payload.context.usedTokens),
             size: Math.round(payload.context.windowTokens),
-          });
+          };
+          measured(served);
+        }
+        break;
+      // What the prompt cost, which the service counts a moment after the turn ends; the last figures for it are the
+      // current ones.
+      case 'turn.stats':
+        if (payload.messageId && payload.messageId === served.counting) {
+          served.stats = payload;
+          served.counted?.();
+        }
         break;
       case 'run.error':
         notify(id, {
@@ -546,25 +632,63 @@ export async function serveAcp(context, { input = process.stdin, output = proces
     }
   }
 
-  // Claude waits on a tool or its plan: the client is asked. A question has no ACP form: it is said as text and the
-  // turn ends, and the next prompt is the answer, as a message written in the chat is.
+  // Claude waits on a tool, a question, or its plan: the client is asked. A question is a form where the client fills
+  // one in (ACP's elicitation); elsewhere, or where it cannot be one, it is said as text and the turn ends, and the next
+  // prompt is the answer, as a message written in the chat is.
   async function permission(served, approvalId) {
     const approval = served.follow.pending();
     if (!approval || approval.approvalId !== approvalId) return;
     if (approval.kind === 'question') {
-      served.question = true;
-      notify(served.id, {
-        sessionUpdate: 'agent_message_chunk',
-        content: text(
-          `\n\n${approval.questions
-            .map(
-              (item, index) =>
-                `${index + 1}. ${item.question}${item.options.length ? t('cli:acp.options', { options: item.options.join(' / ') }) : ''}`,
-            )
-            .join('\n')}\n\n${t('cli:acp.replyToAnswer')}`,
-        ),
-      });
-      served.wake?.();
+      const questions = questionsOf(served.follow.tools.get(approval.toolId)?.input);
+      const form = canElicitForm ? questionForm(questions) : undefined;
+      let filled;
+      if (form)
+        try {
+          filled = await ask('elicitation/create', {
+            sessionId: served.id,
+            toolCallId: approval.toolId,
+            mode: 'form',
+            ...form,
+            // Clients that know this extension also offer an answer of the user's own.
+            _meta: { 'cognition.ai/allowOther': true },
+          });
+        } catch {}
+      // Answered meanwhile in a window, or the turn cancelled: nothing is sent.
+      if (
+        form &&
+        (!served.follow.approvals.has(approvalId) || served.cancelledRunId === approval.runId)
+      )
+        return;
+      const answers =
+        filled?.action === 'accept' ? answersOf(questions, filled.content) : undefined;
+      if (!filled || (filled.action === 'accept' && !answers)) {
+        served.question = true;
+        notify(served.id, {
+          sessionUpdate: 'agent_message_chunk',
+          content: text(
+            `\n\n${approval.questions
+              .map(
+                (item, index) =>
+                  `${index + 1}. ${item.question}${item.options.length ? t('cli:acp.options', { options: item.options.join(' / ') }) : ''}`,
+              )
+              .join('\n')}\n\n${t('cli:acp.replyToAnswer')}`,
+          ),
+        });
+        served.wake?.();
+        return;
+      }
+      await (
+        await connected()
+      )
+        .request({
+          type: 'approval.reply',
+          sessionId: served.id,
+          runId: approval.runId,
+          approvalId,
+          allowed: !!answers,
+          ...(answers ? { answers } : {}),
+        })
+        .catch((error) => context.err(t('cli:acp.replyFailed', { reason: error.message })));
       return;
     }
     const plan = approval.kind === 'plan';
@@ -631,14 +755,20 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       effort: session.effort ?? null,
       // Told to the client: before it has the session's ID, nothing is said of it.
       open: false,
+      // The message whose figures are awaited, and those figures; what the session has cost, as a usage update says.
+      counting: undefined,
+      stats: undefined,
+      spoke: false,
+      // What the CLI last said the session has cost, and what it said before the prompt.
+      spent: undefined,
+      spentBefore: undefined,
+      context: undefined,
+      cost: undefined,
+      measure: undefined,
     };
     sessions.set(session.id, entry);
     return entry;
   }
-  const ignored = (servers) => {
-    if (servers?.length)
-      context.err(t('cli:acp.mcpIgnored', { names: servers.map((server) => server.name) }));
-  };
 
   // A choice made in the client, kept by the service for the session's next turns as a window's is. `answered`: the
   // client gets the options back in the answer to its request, not in an update besides.
@@ -661,27 +791,31 @@ export async function serveAcp(context, { input = process.stdin, output = proces
   }
 
   const methods = {
-    initialize: () => ({
-      protocolVersion: ACP_VERSION,
-      agentCapabilities: {
-        loadSession: true,
-        promptCapabilities: { image: true, audio: false, embeddedContext: true },
-        mcpCapabilities: { http: false, sse: false },
-        sessionCapabilities: { close: {} },
-      },
-      authMethods: [],
-      agentInfo: { name: 'ccdt', title: 'CC Desk Tunnel', version: context.version },
-    }),
+    initialize: (params) => {
+      canElicitForm = Boolean(params?.clientCapabilities?.elicitation?.form);
+      return {
+        protocolVersion: ACP_VERSION,
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: true },
+          sessionCapabilities: { close: {} },
+        },
+        authMethods: [],
+        agentInfo: { name: 'ccdt', title: 'CC Desk Tunnel', version: context.version },
+      };
+    },
     async 'session/new'({ cwd, mcpServers }) {
-      ignored(mcpServers);
-      const made = await connected();
+      let made = await connected();
       const response = await made.request({
         type: 'session.create',
         title: (basename(cwd) || cwd).slice(0, 120),
         projectPath: cwd,
       });
       const session = made.sessions.get(response.sessionId) ?? { id: response.sessionId };
-      await kept(made, session);
+      made = await kept(made, session);
+      if (mcpServers !== undefined && (!Array.isArray(mcpServers) || mcpServers.length))
+        await mcps.replace(made, session, mcpServers, cwd);
       const entry = serve(session);
       // The models are what Claude Code says it offers. A new session holds them as Claude Code last gave them in
       // any session; failing that they are read once, for the first session, as the desktop client reads them. A run
@@ -703,21 +837,25 @@ export async function serveAcp(context, { input = process.stdin, output = proces
       };
     },
     // The newest page of its history is replayed; what is earlier stays in the windows.
-    async 'session/load'({ sessionId, mcpServers }) {
-      ignored(mcpServers);
-      const made = await connected();
+    async 'session/load'({ sessionId, mcpServers = [], cwd }) {
+      let made = await connected();
       const session = findSession([...made.sessions.values()], sessionId);
+      if (mcpServers?.length && mcps.supports(made, session)) made = await reached(made);
       const entry = serve(session);
       const snapshot = await catchUp(made, entry.follow, (event, live) =>
         translate(entry, event.payload, live),
       );
       if (snapshot?.session) chosen(entry, snapshot.session);
+      if (sessions.get(session.id) === entry)
+        await mcps.replace(made, session, mcpServers, cwd ?? context.here);
       entry.open = true;
+      if (made.adapter === 'claude-code') void costed(entry);
       return { modes: modes(entry.mode), configOptions: options(entry) };
     },
     // The client is done with the session here; it stays on the service, as every session does.
-    'session/close'({ sessionId }) {
+    async 'session/close'({ sessionId }) {
       sessions.delete(sessionId);
+      await mcps.close(sessionId);
       return {};
     },
     async 'session/set_mode'({ sessionId, modeId }) {
@@ -792,9 +930,14 @@ export async function serveAcp(context, { input = process.stdin, output = proces
         throw error;
       }
       entry.question = false;
+      entry.cancelledRunId = undefined;
+      entry.stats = undefined;
+      entry.spoke = false;
+      entry.spentBefore = entry.spent;
       // The message's events may come before the answer to it: what is followed begins at it from the start. What was
       // learnt of the session's tools and approvals stays.
       const messageId = randomUUID();
+      entry.counting = terminal ? undefined : messageId;
       entry.follow = Object.assign(new Follow(sessionId, terminal ? undefined : messageId), {
         tools: entry.follow.tools,
         approvals: entry.follow.approvals,
@@ -811,9 +954,72 @@ export async function serveAcp(context, { input = process.stdin, output = proces
             }
           : { type: 'message.send', sessionId, text: words, requestId: messageId },
       );
-      return { stopReason: await turn(entry) };
+      const stopReason = await turn(entry);
+      const usage = stopReason === 'end_turn' ? await counted(entry) : undefined;
+      entry.counting = undefined;
+      return usage ? { stopReason, usage } : { stopReason };
     },
   };
+
+  // The tokens of a turn that ended, as ACP's prompt response carries them: input apart from the cache read and the
+  // cache written, as the API counts them; the total is all four. The service counts a turn once the CLI has reported
+  // its model requests, a moment after it ends, so the answer waits for that a while. A terminal's turn, one ended on a
+  // question Claude still waits on, one with no model request, or a simulated service, has no figures to wait for. What
+  // the CLI says the session has cost grows with every request it prices: a turn after which it is the same, as after
+  // `/cost`, made none.
+  async function counted(entry) {
+    if (!entry.counting || entry.question || !entry.spoke || service?.adapter !== 'claude-code')
+      return undefined;
+    const madeNone = entry.spentBefore > 0 && entry.spent === entry.spentBefore;
+    if (!entry.stats && !madeNone)
+      await new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          entry.counted = undefined;
+          resolve();
+        };
+        const timer = setTimeout(done, context.statsWaitMs ?? 5000);
+        entry.counted = done;
+      });
+    const stats = entry.stats;
+    if (!stats) return undefined;
+    void costed(entry);
+    const tokens = {
+      inputTokens: Math.round(stats.inputTokens),
+      outputTokens: Math.round(stats.outputTokens),
+      cachedReadTokens: Math.round(stats.cacheReadTokens),
+      cachedWriteTokens: Math.round(stats.cacheCreationTokens),
+    };
+    return {
+      ...tokens,
+      totalTokens: Object.values(tokens).reduce((sum, value) => sum + value, 0),
+    };
+  }
+  // What the session has cost so far, the CLI's estimate at API prices as the service's call log sums it: given with
+  // how full the context is, as ACP's usage update carries both.
+  async function costed(entry) {
+    try {
+      const stats = await service.request({ type: 'session.stats', sessionId: entry.id });
+      entry.cost = Math.round(stats.costUsd * 1e6) / 1e6;
+      if (entry.context) measured(entry);
+    } catch {
+      // The connection went: the next turn tells it.
+    }
+  }
+
+  // How full the context is and what the session has cost, told when either changes: the service measures a turn more
+  // than once.
+  function measured(entry) {
+    const update = {
+      sessionUpdate: 'usage_update',
+      ...entry.context,
+      ...(entry.cost === undefined ? {} : { cost: { amount: entry.cost, currency: 'USD' } }),
+    };
+    const told = JSON.stringify(update);
+    if (told === entry.measure) return;
+    entry.measure = told;
+    notify(entry.id, update);
+  }
 
   // Until the turn ends, Claude waits on a question, or the connection is lost and made again.
   async function turn(entry) {
@@ -875,10 +1081,12 @@ export async function serveAcp(context, { input = process.stdin, output = proces
     if (message.method === 'session/cancel') {
       const entry = sessions.get(message.params?.sessionId);
       const run = entry && service?.sessions.get(entry.id)?.activeRun;
-      if (run)
+      if (run) {
+        entry.cancelledRunId = run.id;
         await service
           .request({ type: 'run.cancel', sessionId: entry.id, runId: run.id })
           .catch(() => {});
+      }
       return;
     }
     const method = methods[message.method];
@@ -914,6 +1122,6 @@ export async function serveAcp(context, { input = process.stdin, output = proces
     void handle(message);
   }
   for (const waiting of asked.values()) waiting.reject(new Error(t('cli:acp.inputEnded')));
-  await service?.close().catch(() => {});
+  await Promise.all([mcps.end(), service?.close().catch(() => {})]);
   return 0;
 }

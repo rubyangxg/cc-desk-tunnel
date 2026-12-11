@@ -12,6 +12,7 @@ declare global {
         shared: import('./shared.ts').Shared;
         // The system's languages, most preferred first.
         languages: string[];
+        launcher?: boolean;
       };
       saveShared: (key: 'prefs' | 'projects', value: unknown) => Promise<void>;
       // The computer's project list from before the service kept them, while this connection has yet to hand it
@@ -35,6 +36,9 @@ declare global {
         name: string,
       ) => Promise<import('./shared.ts').ListedConnection[]>;
       removeConnection: (id: string) => Promise<import('./shared.ts').ListedConnection[]>;
+      setIdentity?: (
+        identity: import('@cc-desk-tunnel/protocol').ServiceIdentity | null,
+      ) => Promise<void>;
       chooseProject: () => Promise<string | null>;
       asOnDisk: (path: string) => Promise<string>;
       // Whether each folder is on this computer, in the order given.
@@ -287,6 +291,13 @@ declare global {
         waits?: { connect: number; ssh: number; ready: number };
       }) => Promise<{ url: string }>;
       disconnectProxy: (profileId?: string) => Promise<void>;
+      // The built-in browser (see browser.ts): absent in a version of the program without it.
+      browser?: {
+        call: (method: string, ...args: unknown[]) => Promise<unknown>;
+        zoomFactor: () => number;
+        onState: (callback: (state: unknown) => void) => () => void;
+        onAsk: (callback: (what: string, detail?: unknown) => void) => () => void;
+      };
       onProxyClosed: (callback: (profileId: string) => void) => () => void;
     };
   }

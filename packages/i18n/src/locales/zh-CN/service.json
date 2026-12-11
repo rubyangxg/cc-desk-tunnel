@@ -66,6 +66,11 @@
     "busy": "请先结束这个会话的运行或会话管理，再打开终端。",
     "startFailed": "终端启动失败，请检查 Linux PTY 组件与 CLI。"
   },
+  "queue": {
+    "full": "队列已满，请先删除一些条目。",
+    "gone": "这条消息已经发出或已删除。",
+    "compact": "压缩上下文只能排队执行。"
+  },
   "session": {
     "manageRunActive": "请先结束当前运行再管理会话。",
     "updateFailed": "原生会话更新失败，代理记录保留。请检查原生存储与权限。",
@@ -76,6 +81,7 @@
     "updating": "会话正在更新，请稍后重试。",
     "inCcdt": "这个会话开在 ccdt 终端里：先接过来或关闭终端，再做这项操作。",
     "notFound": "会话不存在。",
+    "mcpServerSession": "编辑器无法给服务端本机会话接入 MCP 服务。",
     "deleteRunActive": "请先停止运行再删除会话。",
     "modeRunActive": "请先结束当前运行再修改审批模式。",
     "projectRunActive": "请先结束当前运行再更换项目。",
@@ -132,6 +138,16 @@
     "terminalCommand": "在终端里执行了 {{command}}",
     "terminalCommandOutput": "在终端里执行了 {{command}}：{{output}}",
     "mcpFailed": "会话所在电脑的 MCP 没连上：{{names, series}}。"
+  },
+  "claudeVersions": {
+    "simulation": "模拟服务不运行 Claude Code。",
+    "unavailable": "这种安装方式只能使用自带的 Claude Code。",
+    "busy": "正在安装或查询 Claude Code，完成后再试。",
+    "noCustom": "还没有安装自定义版本的 Claude Code。",
+    "checkFailed": "没能查到 Claude Code 的最新版本：{{reason}}",
+    "unknownLatest": "npm 没有给出最新版本号：{{found}}",
+    "installFailed": "Claude Code {{version}} 没有装上：{{reason}}",
+    "wrongVersion": "装好的程序报告版本是 {{found}}，不是 {{version}}。"
   },
   "update": {
     "untracked": "此服务未启用版本跟踪。",

@@ -136,16 +136,19 @@
   "mute": "Mute",
   "unmute": "Unmute",
   "muted": "Muted",
-  "currentSource": "Current session source: {{name}}",
-  "catalogAll": "All proxy sessions · click to connect to the source service",
-  "unifiedHistory": "All accounts on this service share the project and session list.",
-  "localProjects": "Shared among projects on this computer.",
-  "refreshCatalog": "Refresh all sessions",
-  "noSessionsForService": "No sessions on this service yet",
   "deviceActions": "Computer actions · {{name}}",
   "quietThisDevice": "Don’t notify here",
   "unquietThisDevice": "Notify here again",
   "deviceQuiet": "Not notifying for “{{name}}” here; click to resume",
   "quietDevice": "Don’t notify for “{{name}}” here",
-  "unquietDevice": "Notify for “{{name}}” here"
+  "unquietDevice": "Notify for “{{name}}” here",
+  "identity": {
+    "button": "Service: {{name}}"
+  },
+  "currentSource": "Current session source: {{name}}",
+  "catalogAll": "All proxy sessions · click to connect to the source service",
+  "unifiedHistory": "All accounts on this service share the project and session list.",
+  "localProjects": "Shared among projects on this computer.",
+  "refreshCatalog": "Refresh all sessions",
+  "noSessionsForService": "No sessions on this service yet"
 }

@@ -1607,6 +1607,22 @@ dialog:has(.release-notes) {
   width: 13px;
   height: 13px;
 }
+.session-queued {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.session-queued svg {
+  width: 13px;
+  height: 13px;
+}
+.session-queued.paused {
+  color: var(--warn-text);
+}
 .row-action {
   width: 24px;
   height: 26px;
@@ -3315,6 +3331,140 @@ details[open] > summary > .fold-chevron {
 .task-checklist li.in_progress svg {
   color: var(--accent);
 }
+/* The queue is a tray that comes out from behind the top of the message box: a little narrower, its lower edge
+   tucked under the box's rounded corners. */
+.queue-panel {
+  --queue-row: 26px;
+  position: relative;
+  width: calc(100% - 32px);
+  max-width: 788px;
+  margin: 0 auto calc(var(--radius-l) * -1);
+  padding: 4px 10px calc(var(--radius-l) + 4px);
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+/* Shown without the message box, the tray closes on its own. */
+.composer-area > .queue-panel:last-child {
+  margin-bottom: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius-l);
+}
+.queue-panel ol {
+  --fade-above: 0px;
+  --fade-below: 0px;
+  max-height: 30dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--fade-above),
+    #000 calc(100% - var(--fade-below)),
+    transparent
+  );
+}
+.queue-panel ol.fade-above {
+  --fade-above: 16px;
+}
+.queue-panel ol.fade-below {
+  --fade-below: 16px;
+}
+.queue-hold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--queue-row);
+  color: var(--muted);
+  font-size: 12px;
+}
+.queue-hold button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.queue-hold button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.queue-panel li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--queue-row);
+}
+.queue-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 18px;
+  flex: none;
+  color: var(--faint);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.queue-panel ol.sorting li:not(.dragging) {
+  transition: transform 120ms ease;
+}
+.queue-panel li.dragging {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--radius-s);
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--shadow);
+}
+.queue-panel li.dragging .queue-grip {
+  cursor: grabbing;
+}
+.queue-panel li svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.queue-panel li .icon-button {
+  width: var(--queue-row);
+  height: var(--queue-row);
+  color: var(--muted);
+}
+.queue-panel .queue-more {
+  display: none;
+}
+@media (pointer: coarse) {
+  .queue-panel {
+    --queue-row: 32px;
+  }
+  .queue-panel .queue-direct {
+    display: none;
+  }
+  .queue-panel .queue-more {
+    display: inline-flex;
+  }
+  .queue-grip {
+    width: 32px;
+  }
+}
 .composer-context {
   display: flex;
   gap: 6px;
@@ -3859,6 +4009,43 @@ div.message-input:not([aria-disabled]) .path-chip:hover .path-chip-remove {
 .send-button {
   background: var(--ink);
   color: var(--ink-text);
+  /* It is held to send the other way; keep touch browsers from selecting or calling out. */
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+/* Fills round the send button while it is held. */
+.send-ring {
+  position: absolute;
+  inset: -4px;
+  width: 42px;
+  height: 42px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.send-ring > circle {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: send-ring var(--press) linear forwards;
+}
+@keyframes send-ring {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+/* A fingertip covers the button and a ring just round it, so on a touch screen the ring is drawn wide of the finger. */
+@media (pointer: coarse) {
+  .send-ring {
+    inset: -19px;
+    width: 72px;
+    height: 72px;
+  }
+  .send-ring > circle {
+    stroke-width: 1.6;
+  }
 }
 .icon-button.send-button:hover:not(:disabled) {
   background: var(--ink-hover);
@@ -4709,6 +4896,19 @@ button.quota-period:hover {
 }
 .elsewhere-bar code {
   overflow-wrap: anywhere;
+}
+/* Closing a notice is a quiet, round mark beside its round buttons. */
+.elsewhere-bar > .icon-button {
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  margin-right: -4px;
+  border-radius: 50%;
+  color: var(--faint);
+}
+.elsewhere-bar > .icon-button svg {
+  width: 15px;
+  height: 15px;
 }
 dialog {
   border: 1px solid var(--line);
@@ -6114,6 +6314,29 @@ dialog:has(.ccdt-dialog) {
   font-weight: 500;
   line-height: 1.5;
 }
+/* Whether a custom Claude Code is installed, beside its row in the CLI settings. */
+.claude-version-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.claude-version-state.installed {
+  border-color: transparent;
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+.claude-version-state.installing {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .mcp-target {
   overflow-wrap: anywhere;
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -6232,4 +6455,147 @@ dialog:has(.ccdt-dialog) {
   .mcp-devices .mcp-row .mcp-state {
     text-align: left;
   }
+}
+
+/* A service's identity (see identity.tsx): each colour as a strong shade for marks and the strip, and a pale one
+   behind an emoji. */
+.identity-violet {
+  --identity: light-dark(#7c5cff, #9a84ff);
+  --identity-soft: light-dark(#efeaff, #2c2550);
+}
+.identity-blue {
+  --identity: light-dark(#2f6fde, #5a92f2);
+  --identity-soft: light-dark(#e5eefc, #1c2c48);
+}
+.identity-cyan {
+  --identity: light-dark(#0e9fbd, #3cbfd9);
+  --identity-soft: light-dark(#def4f8, #14343c);
+}
+.identity-green {
+  --identity: light-dark(#1f9d6b, #3cc48d);
+  --identity-soft: light-dark(#e3f6ee, #173a2d);
+}
+.identity-lime {
+  --identity: light-dark(#6f9a12, #9cc63a);
+  --identity-soft: light-dark(#eef6dc, #2a3514);
+}
+.identity-yellow {
+  --identity: light-dark(#c98a00, #e8b23a);
+  --identity-soft: light-dark(#fbf1d9, #3a2f12);
+}
+.identity-orange {
+  --identity: light-dark(#e07a1f, #f09a4a);
+  --identity-soft: light-dark(#fdeedd, #3d2a17);
+}
+.identity-red {
+  --identity: light-dark(#d9485f, #f0707f);
+  --identity-soft: light-dark(#fbe5e8, #40202a);
+}
+.identity-pink {
+  --identity: light-dark(#c04fc2, #dc7cdd);
+  --identity-soft: light-dark(#f8e6f8, #3a1f3b);
+}
+.identity-gray {
+  --identity: light-dark(#6b7280, #9aa1ad);
+  --identity-soft: light-dark(#eceef1, #2a2d33);
+}
+.identity-none {
+  --identity: light-dark(#8a93a3, #5d6470);
+  --identity-soft: var(--hover);
+}
+.identity-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--identity);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.identity-mark.pictured {
+  background: var(--identity-soft);
+  font-size: 13px;
+}
+.rail .rail-identity {
+  margin-bottom: 4px;
+}
+.rail .rail-identity:hover {
+  background: transparent;
+}
+.rail-identity .identity-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 13px;
+  transition: box-shadow 0.12s;
+}
+.rail-identity .identity-mark.pictured {
+  font-size: 18px;
+}
+.rail-identity:hover .identity-mark,
+.rail-identity[aria-expanded='true'] .identity-mark {
+  box-shadow:
+    0 0 0 2px var(--chrome),
+    0 0 0 3.5px var(--identity);
+}
+.identity-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 40;
+  height: 3px;
+  background: var(--identity);
+  pointer-events: none;
+}
+.identity-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.identity-colors button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--identity);
+  cursor: pointer;
+}
+.identity-colors button[aria-checked='true'] {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--identity);
+}
+.identity-mark-input {
+  width: 72px;
+  text-align: center;
+}
+.identity-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.identity-preview .identity-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.identity-preview .identity-mark.pictured {
+  font-size: 18px;
+}
+.identity-preview .muted {
+  margin-left: auto;
+  font-size: 12px;
+}
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
 }

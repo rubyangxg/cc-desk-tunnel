@@ -37,6 +37,7 @@ import { say } from './words.mjs';
 // Loaded by the main process from here, so that the package's bundle of this module holds it.
 export { probeService, upgradeService } from './service-upgrade.mjs';
 export { createFiles, gitChanges } from './files.mjs';
+export { createBrowser } from './browser.mjs';
 export { failureText, followLanguage, say, t } from './words.mjs';
 
 // The SSH service of a connection. The two are started and closed alike and give the same credentials; what
@@ -393,13 +394,15 @@ export async function openProxyBridge(
           token = String(message.token);
         }
         // The system this computer runs is said here, not by the page. Windows is what none means.
-        // So is whether it puts the forwards Claude requests to its user: the desktop client's window does.
+        // So is whether it puts the forwards Claude requests to its user, and whether it is the desktop client.
         if (message.type === 'device') {
           if (typeof message.id === 'string' && message.id) ownDeviceId = message.id;
           delete message.platform;
           delete message.forwardConsent;
+          delete message.desktop;
           if (process.platform !== 'win32') message.platform = process.platform;
           if (binaries.forwardConsent) message.forwardConsent = true;
+          if (binaries.desktop) message.desktop = true;
         }
         if (verified && remote.readyState === WebSocket.OPEN) remote.send(JSON.stringify(message));
         else queue.push(JSON.stringify(message));
@@ -527,12 +530,10 @@ export async function openProxyBridge(
               message,
               (authority) => {
                 if (authority === TUNNEL_TARGETS.ssh) return { host: '127.0.0.1', port: ssh.port };
-                // Built-in MCP target is independent of user port-forwarding rules and its on/off toggle.
-                if (authority === TUNNEL_TARGETS.mcp) {
-                  return mcpHub?.hasEnabled(address.href)
-                    ? { accept: (stream) => mcpHub.accept(stream, { service: address.href }) }
-                    : undefined;
-                }
+                // The built-in MCP target bypasses user forwards. The shared hub can serve session
+                // registrations from other processes even with an empty device offer, and checks each route.
+                if (authority === TUNNEL_TARGETS.mcp && mcpHub)
+                  return { accept: (stream) => mcpHub.accept(stream, { service: address.href }) };
                 return reachable.get(authority);
               },
               dialChannel,

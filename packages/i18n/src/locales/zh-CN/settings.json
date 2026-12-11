@@ -16,6 +16,37 @@
     "heading": "连接等待时间",
     "resetDetail": "下次连接时生效；连接正常时不需要改"
   },
+  "claudeVersions": {
+    "heading": "Claude Code 版本",
+    "intro": "可在自带版本之外再装一个自定义版本，分别选择对话和终端用哪个。改动对之后启动的会话生效。",
+    "unavailable": "这种安装方式只能使用自带版本。",
+    "bundled": "自带版本",
+    "bundledDetail": "随本服务发布，经过测试",
+    "custom": "自定义版本",
+    "customDetail": "未经本服务测试，出问题时切回自带版本",
+    "none": "未安装",
+    "remove": "卸载",
+    "latest": "上游最新版",
+    "latestDetail": "npm 上的最新版本是 {{version}}",
+    "latestUnknown": "尚未查到",
+    "checking": "正在查询最新版本…",
+    "installLatest": "安装最新版",
+    "installVersion": "安装 {{version}}",
+    "upToDate": "已是最新",
+    "specific": "安装指定版本",
+    "specificDetail": "替换现有的自定义版本",
+    "install": "安装",
+    "installing": "正在安装 {{version}}，需要几分钟",
+    "chat": "对话使用",
+    "chatDetail": "客户端和浏览器里的会话",
+    "terminal": "终端使用",
+    "terminalDetail": "ccdt 打开的终端会话",
+    "bundledOption": "自带 {{version}}",
+    "customOption": "自定义 {{version}}",
+    "installed": "已安装 {{version}}",
+    "installingState": "安装中",
+    "specificPlaceholder": "如 {{version}}"
+  },
   "idle": {
     "enabled": {
       "title": "自动压缩",
@@ -226,6 +257,10 @@
       "name": "MCP（这台电脑）",
       "words": "MCP 工具 stdio Streamable HTTP SSE 本地 Playwright 浏览器 服务器 ccdt"
     },
+    "browser": {
+      "name": "内置浏览器",
+      "words": "浏览器 网页 搜索引擎 链接 下载 上传 Cookie 登录 导入 Chrome 站点 权限 历史 清除 调试协议 CDP Claude"
+    },
     "mcpBrowser": {
       "name": "各电脑 MCP",
       "words": "MCP 工具 各台电脑 状态 本地 只读 ccdt"
@@ -277,6 +312,10 @@
     "usage": {
       "name": "订阅用量",
       "words": "订阅 用量 额度 周期统计 重置 自动读取额度"
+    },
+    "identity": {
+      "name": "服务端标识",
+      "words": "名称 颜色 图标 头像 标识 区分 多个服务端 多开 容器 窗口 标题 ccdt 终端 标签页"
     },
     "document": {
       "name": "共享文档",
@@ -546,6 +585,7 @@
       "newSession": "新建会话",
       "settings": "打开设置",
       "find": "查找对话内容",
+      "queueSend": "运行中的另一种发送",
       "cycleMode": "切换审批模式",
       "toggleFiles": "打开或关闭文件面板",
       "zoomIn": "放大界面",
@@ -750,6 +790,29 @@
     "badge": "图标右上角显示角标",
     "badgeText": "角标内容",
     "badgeHint": "最多 3 个字符"
+  },
+  "identity": {
+    "intro": "同时用着几个服务端时，用名称、颜色和图标区分它们：窗口左上角、顶部色条、窗口标题和 ccdt 终端的标签页都会显示。",
+    "name": "名称",
+    "namePlaceholder": "如：M2-开发",
+    "color": "颜色",
+    "colors": {
+      "violet": "紫",
+      "blue": "蓝",
+      "cyan": "青",
+      "green": "绿",
+      "lime": "黄绿",
+      "yellow": "黄",
+      "orange": "橙",
+      "red": "红",
+      "pink": "粉",
+      "gray": "灰"
+    },
+    "mark": "图标",
+    "markDetail": "一两个字或一个表情；不填用名称的第一个字",
+    "previewWhere": "窗口左上角",
+    "save": "保存",
+    "clear": "清除标识"
   },
   "context": {
     "upgradeForCompaction": "升级服务端后可设置自动压缩。"
