@@ -307,15 +307,15 @@ const shapes: ArticleShape[] = [
       {
         kind: 'heading',
         id: 'queue',
-        since: '0.3.29',
+        since: '0.4.67',
         news: true,
       },
-      { kind: 'p', key: 'queueUsage', since: '0.3.29' },
-      { kind: 'figure', name: 'queue', since: '0.3.29' },
+      { kind: 'p', key: 'queueUsage', since: '0.4.67' },
+      { kind: 'figure', name: 'queue', since: '0.4.67' },
       {
         kind: 'actions',
         key: 'queueActions',
-        since: '0.3.29',
+        since: '0.4.67',
         targets: [{ settings: 'appearance' }, { settings: 'shortcuts' }],
       },
       {
@@ -610,7 +610,7 @@ const shapes: ArticleShape[] = [
     id: 'built-in-browser',
     group: 'devices',
     icon: Globe,
-    since: '0.3.29',
+    since: '0.4.67',
     desktop: true,
     blocks: [
       { kind: 'figure', name: 'browser', key: 'fig1' },
@@ -927,24 +927,24 @@ const shapes: ArticleShape[] = [
       {
         kind: 'heading',
         id: 'version',
-        since: '0.3.29',
+        since: '0.4.67',
       },
       {
         kind: 'p',
         key: 'p2',
-        since: '0.3.29',
+        since: '0.4.67',
         news: true,
       },
       {
         kind: 'list',
         key: 'list1',
-        since: '0.3.29',
+        since: '0.4.67',
       },
       {
         kind: 'callout',
         key: 'note1',
         tone: 'warn',
-        since: '0.3.29',
+        since: '0.4.67',
       },
     ],
     related: ['context', 'unattended', 'model-settings'],
