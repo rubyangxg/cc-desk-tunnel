@@ -71,7 +71,6 @@ import type {
   TerminalActivity,
   TerminalActor,
   Fragment,
-  QueueItem,
   ServerMessage,
   Session,
   TerminalControl,
@@ -3514,7 +3513,18 @@ export function createProxyServer(options: ServerOptions) {
             ),
             ...(reset ? { reset: true as const } : {}),
           },
-          { type: 'session.queue', sessionId: session.id, queue: store.queue(session.id) },
+          {
+            type: 'session.queue',
+            sessionId: session.id,
+            queue: {
+              paused: session.messageQueue?.paused ?? false,
+              items: (session.messageQueue?.items ?? []).map(({ id, text, scenario }) => ({
+                id,
+                text,
+                scenario,
+              })),
+            },
+          },
         ];
         // The history ends where the run's unfinished output begins.
         {
