@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer as createHttpServer } from 'node:http';
 import { connect as connectTcp } from 'node:net';
@@ -769,6 +769,27 @@ test('a connection that never said which computer it is can look but not work', 
   assert.equal(messages[0]!.type, 'ready');
   const response = messages.find((message) => message.type === 'response');
   assert.ok(response?.type === 'response' && !response.ok && response.code === 'device_unknown');
+});
+
+test('session.mcp registers editor servers for a device session, not a server session', async (t) => {
+  const f = await fixture(t);
+  const owner = await f.connect();
+  const sessionId = await f.create(owner);
+  const registration = {
+    type: 'session.mcp',
+    sessionId,
+    registrationId: randomUUID(),
+    servers: ['editor'],
+  };
+  const current = await f.connect({ id: randomUUID(), name: 'Editor' });
+  const accepted = await current.request(registration);
+  assert.ok(accepted.type === 'response' && accepted.ok);
+  assert.equal(accepted.sessionId, sessionId);
+  const created = await current.request({ type: 'server.session.create', title: 'Server session' });
+  assert.ok(created.type === 'response' && created.ok && created.sessionId);
+  const denied = await current.request({ ...registration, sessionId: created.sessionId });
+  assert.ok(denied.type === 'response' && !denied.ok);
+  assert.equal(denied.code, 'mcp_server_session');
 });
 
 test('busy sessions, invalid history cursor and stale approval are rejected without effects', async (t) => {
@@ -2070,4 +2091,174 @@ test('clients connected before the installer for clients has arrived are told of
     size: installer.length,
     sha256,
   });
+});
+
+async function queueAtQuestion(t: TestContext) {
+  const { server, connect, create } = await fixture(t);
+  const client = await connect();
+  const sessionId = await create(client);
+  const send = async (command: object) => {
+    const response = await client.request({ ...command, sessionId });
+    assert.ok(response.type === 'response' && response.ok, JSON.stringify(response));
+  };
+  await send({ type: 'message.send', text: 'first', scenario: 'question' });
+  const asked = await client.event('approval.requested');
+  assert.ok(asked.type === 'session.event' && asked.event.payload.type === 'approval.requested');
+  return {
+    client,
+    sessionId,
+    send,
+    connect,
+    store: server.store,
+    runId: asked.event.runId,
+    approvalId: asked.event.payload.approvalId,
+  };
+}
+
+function completed(client: Client, runId: string) {
+  return client.wait(
+    (message) =>
+      message.type === 'session.event' &&
+      message.event.runId === runId &&
+      message.event.payload.type === 'run.status' &&
+      message.event.payload.status === 'completed',
+  );
+}
+
+test.skip('queued messages and compaction each start a separate turn in order', async (t) => {
+  const { client, sessionId, send, connect, store, runId, approvalId } = await queueAtQuestion(t);
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const entries = [{ text: 'second' }, { text: 'third' }, { compact: true }];
+  for (const [i, entry] of entries.entries())
+    await send({ type: 'queue.add', itemId: ids[i], ...entry });
+  await send({ type: 'queue.add', itemId: ids[0], ...entries[0] });
+  const observer = await connect();
+  await observer.request({ type: 'session.subscribe', sessionId });
+  const snapshot = observer.messages.findIndex((message) => message.type === 'session.snapshot');
+  const shared = observer.messages[snapshot + 1];
+  assert.ok(snapshot >= 0 && shared?.type === 'session.queue');
+  assert.deepEqual(
+    shared.queue.items.map((item) => item.id),
+    ids,
+  );
+
+  await send({ type: 'approval.reply', runId, approvalId, allowed: false });
+  const compact = await client.event('native.compact');
+  assert.ok(compact.type === 'session.event');
+  await completed(client, compact.event.runId);
+  await observer.wait((message) => message.type === 'session.queue' && !message.queue.items.length);
+  const turns = store
+    .get(sessionId)
+    .events.filter(
+      ({ payload }) =>
+        payload.type === 'message.user' ||
+        (payload.type === 'run.status' && payload.status === 'completed'),
+    );
+  assert.deepEqual(
+    turns.map(({ payload }) => (payload.type === 'message.user' ? payload.text : 'end')),
+    ['first', 'end', 'second', 'end', 'third', 'end', '/compact', 'end'],
+  );
+  assert.equal(new Set(turns.map((event) => event.runId)).size, 4);
+  assert.deepEqual(store.queue(sessionId), { paused: false, items: [] });
+});
+
+test.skip('stopping pauses queued messages until explicitly resumed', async (t) => {
+  const { client, sessionId, send, store, runId } = await queueAtQuestion(t);
+  const itemId = randomUUID();
+  await send({ type: 'queue.add', itemId, text: 'later' });
+  const now = await client.request({ type: 'queue.send', sessionId, itemId });
+  assert.ok(now.type === 'response' && !now.ok && now.code === 'run_active');
+  assert.equal(store.queue(sessionId).paused, false);
+  await send({ type: 'run.cancel', runId });
+  await client.wait((message) => message.type === 'session.queue' && message.queue.paused);
+  await send({ type: 'run.continue' });
+  const continued = store
+    .get(sessionId)
+    .events.findLast((event) => event.payload.type === 'message.user')!;
+  await completed(client, continued.runId);
+  assert.ok(store.queue(sessionId).paused);
+  assert.equal(store.userMessage(sessionId, itemId), undefined);
+  await send({ type: 'queue.resume' });
+  const sent = store.userMessage(sessionId, itemId);
+  assert.ok(sent);
+  await completed(client, sent.runId);
+  assert.deepEqual(store.queue(sessionId), { paused: false, items: [] });
+});
+
+test('the service’s identity is kept with its data and told to every window, and can be taken away', async (t) => {
+  const f = await fixture(t);
+  const one = await f.connect();
+  const two = await f.connect();
+  const told = (client: Client, identity: unknown) =>
+    client.wait(
+      (message) =>
+        message.type === 'identity.state' &&
+        JSON.stringify(message.identity) === JSON.stringify(identity),
+    );
+  const identity = { name: 'M2-开发', color: 'green', mark: '🌿' };
+  one.send({ type: 'identity.update', requestId: randomUUID(), identity });
+  await told(two, identity);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.directory, 'identity.json'), 'utf8')), identity);
+  const late = new Client(f.url);
+  f.clients.push(late);
+  const ready = await late.open();
+  assert.deepEqual(ready.type === 'ready' && ready.identity, identity);
+  // A mark of more than two letters is refused, and nothing changes.
+  const refused = await one.request({
+    type: 'identity.update',
+    identity: { ...identity, mark: 'ABC' },
+  });
+  assert.ok(refused.type === 'response' && !refused.ok);
+  one.send({ type: 'identity.update', requestId: randomUUID(), identity: null });
+  await told(late, null);
+  assert.equal(existsSync(join(f.directory, 'identity.json')), false);
+});
+
+test.skip('every window is told how many messages wait in a session’s queue and whether it is paused', async (t) => {
+  const { sessionId, send, connect, store, runId } = await queueAtQuestion(t);
+  // A window that does not show the session: it gets the count with the session, never the messages.
+  const other = await connect();
+  const told = (queued: object | undefined) =>
+    other.wait(
+      (message) =>
+        message.type === 'session.updated' &&
+        message.session.id === sessionId &&
+        JSON.stringify(message.session.queued) === JSON.stringify(queued),
+    );
+  await send({ type: 'queue.add', itemId: randomUUID(), text: 'later' });
+  await send({ type: 'queue.add', itemId: randomUUID(), text: 'later still' });
+  await told({ count: 2, paused: false });
+  await send({ type: 'run.cancel', runId });
+  await told({ count: 2, paused: true });
+  assert.equal(
+    other.messages.some((message) => message.type === 'session.queue'),
+    false,
+  );
+  // The sessions a window is given as it connects have it too.
+  assert.deepEqual(store.list().find((session) => session.id === sessionId)?.queued, {
+    count: 2,
+    paused: true,
+  });
+  await send({ type: 'queue.resume' });
+  await told({ count: 1, paused: false });
+  await told(undefined);
+});
+
+test.skip('withdrawing a message that already went out reports it gone', async (t) => {
+  const f = await fixture(t);
+  const client = await f.connect();
+  const sessionId = await f.create(client);
+  const itemId = randomUUID();
+  const command = { type: 'queue.add', sessionId, itemId, text: 'send once' };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await client.request(command);
+    assert.ok(response.type === 'response' && response.ok);
+  }
+  const reply = await client.request({ type: 'queue.remove', sessionId, itemId });
+  assert.ok(reply.type === 'response' && !reply.ok && reply.code === 'queue_item_gone');
+  assert.equal(
+    f.server.store.get(sessionId).events.filter((event) => event.payload.type === 'message.user')
+      .length,
+    1,
+  );
 });

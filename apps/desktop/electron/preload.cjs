@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('desktop', {
   openConnection: (id) => invoke('connections:open', id),
   renameConnection: (id, name) => invoke('connections:rename', id, name),
   removeConnection: (id) => invoke('connections:remove', id),
+  setIdentity: (identity) => invoke('identity:set', identity),
   chooseProject: () => invoke('project:choose'),
   asOnDisk: (path) => invoke('project:spelling', path),
   foldersExist: (folders) => invoke('folders:exist', folders),

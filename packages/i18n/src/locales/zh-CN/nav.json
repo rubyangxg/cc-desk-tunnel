@@ -134,16 +134,19 @@
   "mute": "免打扰",
   "unmute": "取消免打扰",
   "muted": "已设免打扰",
-  "currentSource": "当前会话来源：{{name}}",
-  "catalogAll": "全部代理会话 · 点击自动连接来源服务",
-  "unifiedHistory": "此服务内所有账号共用项目与会话列表。",
-  "localProjects": "本机项目共用。",
-  "refreshCatalog": "刷新全部会话",
-  "noSessionsForService": "此服务暂无会话",
   "deviceActions": "电脑操作 · {{name}}",
   "quietThisDevice": "这里不提醒",
   "unquietThisDevice": "恢复这里提醒",
   "deviceQuiet": "这里不提醒“{{name}}”的会话，点击恢复",
   "quietDevice": "这里不提醒“{{name}}”的会话",
-  "unquietDevice": "恢复提醒“{{name}}”的会话"
+  "unquietDevice": "恢复提醒“{{name}}”的会话",
+  "identity": {
+    "button": "服务端：{{name}}"
+  },
+  "currentSource": "当前会话来源：{{name}}",
+  "catalogAll": "全部代理会话 · 点击自动连接来源服务",
+  "unifiedHistory": "此服务内所有账号共用项目与会话列表。",
+  "localProjects": "本机项目共用。",
+  "refreshCatalog": "刷新全部会话",
+  "noSessionsForService": "此服务暂无会话"
 }

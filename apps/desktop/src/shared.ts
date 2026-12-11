@@ -3,8 +3,18 @@ import { useSyncExternalStore } from 'react';
 // What all of this computer's connections have in common. Each connection is a window of its own with its own
 // profile (see electron/connections.cjs); these values are also shared between the service workspaces
 // kept alive in the same window.
-export type Connection = { id: string; name: string };
+// What all of this computer's connections have in common. Each connection is a window of its own with its own
+// profile (see electron/connections.cjs); these values are also shared between the service workspaces
+// kept alive in the same window.
+export type Connection = {
+  id: string;
+  name: string;
+  // Optional display helpers when a service publishes an identity.
+  label?: string;
+  identity?: import('@cc-desk-tunnel/protocol').ServiceIdentity;
+};
 export type ListedConnection = Connection & { current: boolean; open: boolean };
+
 // A running session of a connection and the folder on this computer it works in.
 export type Run = { id: string; folder: string };
 export type Shared = {

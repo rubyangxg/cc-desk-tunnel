@@ -1,3 +1,4 @@
+import ClaudeVersionSettings from './ClaudeVersionSettings.tsx';
 import { useEffect, useState } from 'react';
 import type { NativeSettings } from '@cc-desk-tunnel/protocol';
 import { useT } from './i18n.ts';
@@ -121,6 +122,7 @@ export default function SettingsPanel({ client }: { client: ProxyClient }) {
           </select>
         </label>
       )}
+      <ClaudeVersionSettings client={client} />
       {failure && (
         <p className="error-text" role="alert">
           {failure}

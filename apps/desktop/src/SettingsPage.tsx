@@ -14,6 +14,7 @@ import {
   Info,
   Keyboard,
   Languages,
+  Tag,
   LogOut,
   Palette,
   Plug,
@@ -49,6 +50,9 @@ import ShellSettings from './ShellSettings.tsx';
 import ForwardSettings from './ForwardSettings.tsx';
 import McpSettings, { DeviceMcpSettings } from './McpSettings.tsx';
 import ShortcutSettings from './ShortcutSettings.tsx';
+import { keyFor, show } from './shortcuts.ts';
+import IdentitySettings from './IdentitySettings.tsx';
+import BrowserSettings from './BrowserSettings.tsx';
 import TranslationSettings from './TranslationSettings.tsx';
 import { translator } from './translation.ts';
 import SharedDocument from './SharedDocument.tsx';
@@ -66,6 +70,8 @@ export type Section =
   | 'notifications'
   | 'shortcuts'
   | 'translation'
+  | 'identity'
+  | 'browser'
   | 'context'
   | 'shell'
   | 'web'
@@ -86,9 +92,11 @@ export const sections: { id: Section; group: Group; icon: typeof Bell }[] = [
   { id: 'forwards', group: 'local', icon: Waypoints },
   { id: 'document', group: 'local', icon: FileText },
   { id: 'mcp', group: 'local', icon: Blocks },
+  { id: 'browser', group: 'local', icon: Globe },
   { id: 'notifications', group: 'local', icon: Bell },
   { id: 'shortcuts', group: 'local', icon: Keyboard },
   { id: 'translation', group: 'local', icon: Languages },
+  { id: 'identity', group: 'server', icon: Tag },
   { id: 'context', group: 'server', icon: Hourglass },
   { id: 'shell', group: 'server', icon: SquareTerminal },
   { id: 'web', group: 'server', icon: Globe },
@@ -1310,6 +1318,12 @@ export default function SettingsPage({
                 intro={t('settings:simulation.instructions')}
               />
             )
+          ) : section === 'browser' ? (
+            <BrowserSettings />
+          ) : section === 'identity' ? (
+            <Page title={sectionName(t, 'identity')} intro={t('settings:scope.everyDevice')}>
+              <IdentitySettings client={client} />
+            </Page>
           ) : section === 'context' ? (
             <Page title={sectionName(t, 'context')} intro={t('settings:scope.everyDevice')}>
               {client.state.features.includes('idle-compaction') ? (

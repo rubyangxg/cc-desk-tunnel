@@ -357,6 +357,10 @@ export function App({
   const connected = state.status === 'connected';
   const selfSigned = !!browser && (state.browser?.selfSigned ?? browser.selfSigned);
   const othersBusy = useShared('busy');
+  useEffect(() => {
+    if (state.status === 'connected')
+      void window.desktop?.setIdentity?.(state.identity).catch(() => {});
+  }, [state.identity, state.status]);
   const selected = state.sessions.find((session) => session.id === state.selectedId);
   // What is listed and managed here is what is on this computer. Sessions on the user's other computers are
   // shown apart: they can be read, worked on from here while their computer is connected, and taken over or
@@ -2544,6 +2548,7 @@ export function App({
       zoomIn: window.desktop && (() => window.desktop!.zoom(1)),
       zoomOut: window.desktop && (() => window.desktop!.zoom(-1)),
       zoomReset: window.desktop && (() => window.desktop!.zoom(0)),
+      queueSend: false,
     };
     const act = run[action];
     if (!act) return;
@@ -2743,6 +2748,14 @@ export function App({
         onOpen={() => open('settings', 'account')}
       />
     ) : undefined;
+  const railIdentity = state.identity
+    ? {
+        identity: state.identity,
+        label: state.identity.name,
+        open: (_position: import('./ui.tsx').MenuPosition) => open('settings', 'identity'),
+      }
+    : undefined;
+
   return (
     <div
       className={`shell page-${place.page} ${sideOpen ? '' : 'side-closed'} ${selfSigned ? 'web-self-signed' : ''} ${sidePanelOpen ? (filesPage ? 'files-page' : filesOver ? 'files-over' : 'files-open') : ''}`}
@@ -2793,6 +2806,9 @@ export function App({
             : undefined
         }
       />
+      {state.identity && (
+        <div className={`identity-strip identity-${state.identity.color}`} aria-hidden="true" />
+      )}
       <Rail
         accountPool={serverPool ? () => open('settings', 'account') : undefined}
         page={place.page}
@@ -2804,6 +2820,7 @@ export function App({
         schedules={host.schedules}
         update={host.serviceManagement ? pendingUpdate : null}
         openUpdate={(position) => setMenu({ kind: 'update', ...position })}
+        identity={railIdentity}
         openSettings={(position) =>
           narrow()
             ? visit({ ...place, page: 'settings', settingsIndex: true })

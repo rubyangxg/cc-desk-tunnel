@@ -89,6 +89,19 @@ function writeSettings(base, id, values) {
     }
   }
 }
+function replace(target, value) {
+  mkdirSync(path.dirname(target), { recursive: true });
+  const temporary = `${target}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(value, null, 2));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return renameSync(temporary, target);
+    } catch (error) {
+      if (attempt === 4) throw error;
+    }
+  }
+}
+
 function loginOf(base, id) {
   const login = readSettings(base, id).login;
   return login && typeof login.url === 'string' && login.url ? login : null;
@@ -130,9 +143,43 @@ function serviceKey(url) {
 }
 const shown = (url) => String(url).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
 function labelOf(base, entry) {
-  const login = entry.name ? null : loginOf(base, entry.id);
-  return entry.name || (login ? shown(login.url) : '');
+  const login = loginOf(base, entry.id);
+  return entry.name || identityOf(base, entry.id)?.name || (login ? shown(login.url) : '');
 }
+
+// The identity the connection's service last gave itself (see `serviceIdentitySchema` in the protocol), as its window
+// last saw it: for the other windows to show it, and for the connection's name where the user gave none.
+const identityFile = (base, id) => path.join(directory(base, id), 'identity.json');
+const COLORS = [
+  'violet',
+  'blue',
+  'cyan',
+  'green',
+  'lime',
+  'yellow',
+  'orange',
+  'red',
+  'pink',
+  'gray',
+];
+function identityOf(base, id) {
+  const value = readJson(identityFile(base, id));
+  if (
+    !value ||
+    typeof value.name !== 'string' ||
+    !value.name.trim() ||
+    value.name.length > 40 ||
+    !COLORS.includes(value.color) ||
+    (value.mark !== undefined && (typeof value.mark !== 'string' || value.mark.length > 16))
+  )
+    return undefined;
+  return { name: value.name, color: value.color, ...(value.mark ? { mark: value.mark } : {}) };
+}
+function saveIdentity(base, id, identity) {
+  if (!identity) rmSync(identityFile(base, id), { force: true });
+  else replace(identityFile(base, id), identity);
+}
+
 function find(base, url) {
   const key = serviceKey(url);
   return (
@@ -447,4 +494,7 @@ module.exports = {
   setAutoLogin,
   writeSettings,
   writeShared,
+  identityOf,
+  saveIdentity,
+
 };

@@ -33,6 +33,7 @@ import {
   mcpOfferSchema,
   nativeSettingsSchema,
   eventSchema,
+  sessionMcpSchema,
   terminalControlSchema,
   tunnelCredentialsSchema,
 } from '../src/index.ts';
@@ -182,9 +183,11 @@ test('protocol validates UTF-8 text, IDs and bounded input', () => {
   assert.equal(commandSchema.safeParse({ ...command, token: 'unexpected' }).success, false);
 });
 
-test('the protocol history includes the current official version as its highest entry', () => {
-  assert.equal(PROTOCOL_HISTORY['0.3.28'], PROTOCOL_VERSION);
-  assert.equal(Math.max(...Object.values(PROTOCOL_HISTORY)), PROTOCOL_VERSION);
+test('the protocol history records upstream 0.3.29 at 35 while this fork stays on 34', () => {
+  assert.equal(PROTOCOL_VERSION, 34);
+  assert.equal(PROTOCOL_HISTORY['0.3.28'], 34);
+  assert.equal(PROTOCOL_HISTORY['0.3.29'], 35);
+  assert.equal(PROTOCOL_HISTORY['0.4.66'], 34);
 });
 test('authentication version and event ordering are explicit', () => {
   const auth = {
