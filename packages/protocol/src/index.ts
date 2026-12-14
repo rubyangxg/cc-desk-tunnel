@@ -64,6 +64,7 @@ export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
   '0.4.65': 33,
   '0.4.66': 34,
   '0.4.67': 34,
+  '0.4.68': 34,
   '0.3.29': 35,
 };
 export const MAX_FRAME_BYTES = 256 * 1024;

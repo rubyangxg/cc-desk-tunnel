@@ -189,6 +189,7 @@ test('the protocol history records upstream 0.3.29 at 35 while this fork stays o
   assert.equal(PROTOCOL_HISTORY['0.3.29'], 35);
   assert.equal(PROTOCOL_HISTORY['0.4.66'], 34);
   assert.equal(PROTOCOL_HISTORY['0.4.67'], 34);
+  assert.equal(PROTOCOL_HISTORY['0.4.68'], 34);
 });
 test('authentication version and event ordering are explicit', () => {
   const auth = {
@@ -367,6 +368,7 @@ test('personal releases retain protocol 22/23/24 and current official protocol i
   assert.equal(PROTOCOL_HISTORY['0.4.65'], 33);
   assert.equal(PROTOCOL_HISTORY['0.4.66'], 34);
   assert.equal(PROTOCOL_HISTORY['0.4.67'], 34);
+  assert.equal(PROTOCOL_HISTORY['0.4.68'], 34);
   assert.equal(PROTOCOL_HISTORY['0.4.55'], 26);
   for (const service of ['0.4.53', '0.4.54'])
     assert.equal(
