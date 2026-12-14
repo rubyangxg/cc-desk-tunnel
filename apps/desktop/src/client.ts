@@ -616,7 +616,10 @@ export class ProxyClient {
             page[0].session.id !== message.sessionId ||
             page.some(
               (item, index) =>
-                index > 0 && (item.type !== 'session.fragment' || item.sessionId !== partSessionId),
+                index > 0 &&
+                // A subscription also carries the session's queue after its snapshot.
+                ((item.type !== 'session.fragment' && item.type !== 'session.queue') ||
+                  item.sessionId !== partSessionId),
             )
           )
             throw new Error('History page does not match request');
