@@ -164,6 +164,27 @@ test('failures say why in Chinese, never with the key in them', async () => {
   await assert.rejects(translate(config, 'Hello', { fetch: hang, timeoutMs: 50 }), /没有响应/);
 });
 
+test('by default a translation may take up to 180 seconds, while the model list keeps its 20 seconds', async () => {
+  const hang = (_url, init) =>
+    new Promise((_resolve, reject) =>
+      init.signal.addEventListener('abort', () => reject(new Error('aborted'))),
+    );
+  const realSetTimeout = globalThis.setTimeout;
+  const delays = [];
+  // The timers are recorded, then fired at once so the test does not wait.
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    delays.push(ms);
+    return realSetTimeout(fn, 0, ...args);
+  };
+  try {
+    await assert.rejects(translate(config, 'Hello', { fetch: hang }), /翻译接口 180 秒内没有响应/);
+    await assert.rejects(listModels(config, { fetch: hang }), /翻译接口 20 秒内没有响应/);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.deepEqual(delays, [180_000, 20_000]);
+});
+
 test('without the user’s own endpoint and key nothing is called: no fallback of any kind', async () => {
   const { fetch, calls } = fakeFetch(() => completion('不应调用'));
   await assert.rejects(translate({ ...config, baseUrl: '' }, 'Hello', { fetch }), /接口地址/);

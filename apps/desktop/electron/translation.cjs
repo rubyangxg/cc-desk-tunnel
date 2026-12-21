@@ -133,7 +133,7 @@ async function listModels(config, { fetch: fetcher, timeoutMs = 20_000 } = {}) {
   return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 }
 
-async function translate(config, text, { fetch: fetcher, timeoutMs = 60_000 } = {}) {
+async function translate(config, text, { fetch: fetcher, timeoutMs = 180_000 } = {}) {
   const base = usable(config);
   const source = String(text ?? '');
   if (!source.trim()) return '';
