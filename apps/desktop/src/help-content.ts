@@ -58,12 +58,15 @@ export type Doing =
   | 'newSession'
   | 'schedules'
   | 'files'
+  | 'filesPath'
   | 'bg'
   | 'browser'
   | 'browserSites'
   | 'chat'
   | 'syncInstructions'
-  | 'exportSession';
+  | 'exportSession'
+  | 'projectMemory'
+  | 'find';
 export type Target = { article: string } | { settings: Section } | { doing: Doing };
 export type Prompt = { text: string; note?: string };
 type Fresh = { since?: string; news?: string };
@@ -93,6 +96,7 @@ export type Figure =
   | 'safety-approval'
   | 'modes'
   | 'terminal'
+  | 'compose'
   | 'agents'
   | 'cache'
   | 'quota'
@@ -100,6 +104,7 @@ export type Figure =
   | 'sync'
   | 'export'
   | 'folders'
+  | 'file-path'
   | 'tasks'
   | 'notify'
   | 'forward'
@@ -109,7 +114,10 @@ export type Figure =
   | 'bg-panel'
   | 'browser'
   | 'browser-sites'
-  | 'queue';
+  | 'queue'
+  | 'shared-memory'
+  | 'find'
+  | 'api-key';
 export type Article = {
   id: string;
   group: GroupId;
@@ -351,6 +359,21 @@ const shapes: ArticleShape[] = [
       },
       {
         kind: 'heading',
+        id: 'find',
+        since: '0.3.30',
+        news: true,
+      },
+      { kind: 'p', key: 'findUsage', since: '0.3.30' },
+      { kind: 'figure', name: 'find', since: '0.3.30' },
+      { kind: 'list', key: 'findList', since: '0.3.30' },
+      {
+        kind: 'actions',
+        key: 'findActions',
+        since: '0.3.30',
+        targets: [{ doing: 'find' }],
+      },
+      {
+        kind: 'heading',
         id: 'keys',
       },
       {
@@ -435,6 +458,28 @@ const shapes: ArticleShape[] = [
         since: '0.3.22',
       },
       {
+        kind: 'list',
+        key: 'list3',
+        since: '0.3.31',
+        news: true,
+      },
+      {
+        kind: 'figure',
+        name: 'file-path',
+        key: 'pathFigure',
+        since: '0.3.31',
+      },
+      {
+        kind: 'actions',
+        key: 'pathActions',
+        since: '0.3.31',
+        targets: [
+          {
+            doing: 'filesPath',
+          },
+        ],
+      },
+      {
         kind: 'prompts',
         key: 'prompts1',
       },
@@ -506,6 +551,8 @@ const shapes: ArticleShape[] = [
         key: 'prompts1',
         since: '0.3.19',
       },
+      { kind: 'heading', id: 'names', since: '0.3.31', news: true },
+      { kind: 'list', key: 'namesList', since: '0.3.31' },
     ],
     related: ['remote-ops', 'always-online', 'browser'],
   },
@@ -623,6 +670,8 @@ const shapes: ArticleShape[] = [
       { kind: 'figure', name: 'browser-sites', key: 'fig2' },
       { kind: 'list', key: 'list2' },
       { kind: 'actions', key: 'actions1', targets: [{ doing: 'browserSites' }] },
+      { kind: 'heading', id: 'certificates', since: '0.3.31', news: true },
+      { kind: 'list', key: 'certificatesList', since: '0.3.31' },
       { kind: 'heading', id: 'import' },
       { kind: 'steps', key: 'steps2', targets: [{ doing: 'browserSites' }, null, null] },
       { kind: 'callout', key: 'note1', tone: 'note' },
@@ -734,6 +783,8 @@ const shapes: ArticleShape[] = [
         since: '0.4.65',
         news: true,
       },
+      { kind: 'figure', name: 'compose', since: '0.3.30' },
+      { kind: 'callout', key: 'tip2', tone: 'tip', since: '0.3.30', news: true },
       {
         kind: 'heading',
         id: 'commands',
@@ -866,6 +917,17 @@ const shapes: ArticleShape[] = [
         kind: 'actions',
         key: 'actions1',
         targets: [{ settings: 'account' }],
+      },
+      // Sources: authentication (credential precedence), settings (apiKeyHelper)
+      { kind: 'heading', id: 'api-key', since: '0.3.30', news: true },
+      { kind: 'p', key: 'apiKey', since: '0.3.30' },
+      { kind: 'figure', name: 'api-key', since: '0.3.30' },
+      { kind: 'list', key: 'apiKeyList', since: '0.3.30' },
+      {
+        kind: 'actions',
+        key: 'apiKeyActions',
+        since: '0.3.30',
+        targets: [{ settings: 'account' }, { article: 'ccdt' }],
       },
     ],
     related: ['quota', 'safety'],
@@ -1166,7 +1228,7 @@ const shapes: ArticleShape[] = [
     ],
     related: ['context', 'quota'],
   },
-  // Sources: memory, settings-reference#includegitinstructions, settings-reference#language
+  // Sources: memory, settings-reference#includegitinstructions, settings-reference#language, settings-reference#automemorydirectory
   {
     id: 'memory',
     group: 'settings',
@@ -1225,6 +1287,42 @@ const shapes: ArticleShape[] = [
         kind: 'callout',
         key: 'note1',
         tone: 'note',
+      },
+      {
+        kind: 'heading',
+        id: 'shared',
+        since: '0.3.30',
+      },
+      {
+        kind: 'p',
+        key: 'p2',
+        since: '0.3.30',
+        news: true,
+      },
+      {
+        kind: 'figure',
+        name: 'shared-memory',
+        since: '0.3.30',
+      },
+      {
+        kind: 'list',
+        key: 'list3',
+        since: '0.3.30',
+      },
+      {
+        kind: 'actions',
+        key: 'actions2',
+        since: '0.3.30',
+        targets: [
+          {
+            doing: 'projectMemory',
+          },
+        ],
+      },
+      {
+        kind: 'prompts',
+        key: 'prompts1',
+        since: '0.3.30',
       },
       {
         kind: 'heading',
@@ -1408,6 +1506,8 @@ const shapes: ArticleShape[] = [
     icon: BellRing,
     blocks: [
       { kind: 'list', key: 'list1' },
+      { kind: 'heading', id: 'identity', since: '0.4.68', news: true },
+      { kind: 'p', key: 'p3', since: '0.4.68' },
       { kind: 'heading', id: 'push', since: '0.4.65' },
       { kind: 'p', key: 'p1', since: '0.4.65' },
       { kind: 'heading', id: 'mute', since: '0.4.65', news: true },

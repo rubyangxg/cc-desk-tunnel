@@ -12,6 +12,7 @@ import type {
   NativeSession,
 } from '@cc-desk-tunnel/protocol';
 import ContextMeter from './ContextMeter.tsx';
+import { dollars } from './UsagePanel.tsx';
 import { IconButton } from './ui.tsx';
 import { modelDetail, modelName } from './modelNames.ts';
 
@@ -23,6 +24,7 @@ export default function ComposerControls({
   nativeSession,
   metrics,
   quota: account,
+  apiKey = false,
   openAccount,
   disabled,
   configure,
@@ -37,6 +39,8 @@ export default function ComposerControls({
   metrics: NativeMetrics | null;
   // The account's quota, shown beside the session's context.
   quota: AccountQuota | null;
+  // The service uses an API key: shown in the quota's place, with what the session has cost.
+  apiKey?: boolean;
   openAccount: () => void;
   disabled: boolean;
   configure: (values: { model?: string | null; effort?: Effort | null }) => Promise<void>;
@@ -78,7 +82,7 @@ export default function ComposerControls({
   const levels = chosen?.supportedEffortLevels ?? [];
   const actual = nativeSession?.effort;
   const shownEffort = preview ?? effort ?? actual;
-  const label = chosen ? modelName(chosen) : (model ?? t('session:effort.native'));
+  const label = chosen ? modelName(chosen) : (model ?? t('session:model.default'));
   async function saveEffort() {
     dragging.current = false;
     if (!commitPending.current || disabled) return;
@@ -109,6 +113,19 @@ export default function ComposerControls({
   const fullest = Math.max(0, ...quota.map((figure) => figure.used));
   return (
     <div className="composer-controls" ref={container}>
+      {apiKey && (
+        <button
+          type="button"
+          className="quota-note"
+          aria-label={t('session:quota.apiKeyLabel')}
+          title={t('session:quota.apiKeyTitle')}
+          onClick={openAccount}
+        >
+          {metrics?.usage?.costUsd != null
+            ? t('session:quota.apiKeyCost', { cost: dollars(metrics.usage.costUsd) })
+            : t('account:credential.apiKey')}
+        </button>
+      )}
       {quota.length > 0 && (
         <button
           type="button"
@@ -163,7 +180,7 @@ export default function ComposerControls({
             <div className="effort-view" hidden={choosing}>
               <div className="effort-heading">
                 <strong>
-                  {shownEffort ? effortName(t, shownEffort) : t('session:effort.native')}
+                  {shownEffort ? effortName(t, shownEffort) : t('session:effort.default')}
                 </strong>
                 <IconButton
                   title={t('session:effort.reset')}
@@ -195,7 +212,7 @@ export default function ComposerControls({
                   min={0}
                   max={levels.length - 1}
                   aria-valuetext={
-                    shownEffort ? effortName(t, shownEffort) : t('session:effort.native')
+                    shownEffort ? effortName(t, shownEffort) : t('session:effort.default')
                   }
                   value={Math.max(0, levels.indexOf(shownEffort ?? 'high'))}
                   data-unset={shownEffort ? undefined : ''}

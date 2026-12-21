@@ -1,13 +1,16 @@
 import {
   Activity,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpToLine,
   Bell,
   BellOff,
   Blocks,
   Bot,
   Brain,
+  CaseSensitive,
   FileText,
   FolderCode,
   Check,
@@ -23,14 +26,18 @@ import {
   FolderOpen,
   Globe,
   GripVertical,
+  HardDrive,
   Import,
   KeyRound,
+  ListFilter,
   Laptop,
   Monitor,
-  MousePointer2,
   Pencil,
+  Regex,
   Plus,
   RotateCw,
+  ScrollText,
+  Search,
   Server,
   ShieldAlert,
   ShieldBan,
@@ -41,8 +48,11 @@ import {
   Square,
   SquareDashedMousePointer,
   SquareTerminal,
+  TextCursorInput,
   Timer,
   Trash2,
+  User,
+  WholeWord,
   X,
 } from 'lucide-react';
 import Favicon from './BrowserFavicon.tsx';
@@ -51,6 +61,10 @@ import type { Figure as Name } from './help-content.ts';
 import { modes } from './PermissionMenu.tsx';
 import { modeDetail, modeName } from './modes.ts';
 import TaskChecklist from './TaskChecklist.tsx';
+import { MemoryMembers } from './MemoryDialog.tsx';
+
+// What the find's picture looks for: the name of a branch, the same in every language.
+const FIND_EXAMPLE = 'dev/built-in-browser';
 
 // Pictures for the help, drawn with the window's own colours and shapes so that they look like what the user will
 // meet: the computers around the service, an approval card, the mode menu, a terminal. Names are the user's own
@@ -144,6 +158,96 @@ export default function Figure({
           </pre>
         </div>
       );
+    // ccdt's compose box under Claude Code, as the terminal draws it: a bar of hints in reverse video, the draft.
+    case 'compose':
+      return (
+        <div className="fig fig-terminal" aria-hidden="true">
+          <div className="fig-terminal-bar">
+            <i />
+            <i />
+            <i />
+            <span>{t('help:figures.terminal.title')}</span>
+          </div>
+          <pre>
+            <span className="t-accent">●</span> {t('help:figures.compose.claude')}
+            {'\n'}
+            <span className="t-dim">{t('help:figures.compose.working')}</span>
+            {'\n'}
+            <span className="t-bar">{t('help:figures.compose.hint')}</span>
+            {'\n> '}
+            {t('help:figures.compose.draft')}
+            <span className="t-bar"> </span>
+          </pre>
+        </div>
+      );
+    // The find bar in its own classes, its scope opened beside a reply with the current match.
+    case 'find': {
+      const [before, after] = t('help:figures.find.reply', { branch: '\u0000' }).split('\u0000');
+      const kinds = [
+        { kind: 'user', Icon: User, on: true },
+        { kind: 'assistant', Icon: Bot, on: true },
+        { kind: 'thinking', Icon: Brain, on: false },
+        { kind: 'toolInput', Icon: SquareTerminal, on: false },
+        { kind: 'toolOutput', Icon: ScrollText, on: true },
+      ] as const;
+      return (
+        <div className="fig fig-find" aria-hidden="true" inert>
+          <div className="conversation-find">
+            <div className="find-row">
+              <div className="find-box">
+                <Search className="find-icon" />
+                <span className="fig-find-query">{FIND_EXAMPLE}</span>
+                <span className="find-toggles">
+                  {[CaseSensitive, WholeWord, Regex].map((Icon, index) => (
+                    <span className="icon-button find-toggle" key={index}>
+                      <Icon />
+                    </span>
+                  ))}
+                </span>
+              </div>
+              <span className="icon-button find-scope changed">
+                <ListFilter />
+              </span>
+              <span className="find-status">
+                <span className="find-count">3 / 12+</span>
+                <span className="find-earlier">
+                  <ArrowUpToLine />
+                  {t('session:find.earlier')}
+                </span>
+              </span>
+              <span className="find-nav">
+                <span className="icon-button">
+                  <ArrowUp />
+                </span>
+                <span className="icon-button">
+                  <ArrowDown />
+                </span>
+                <span className="icon-button">
+                  <X />
+                </span>
+              </span>
+            </div>
+          </div>
+          <div className="fig-find-body">
+            <div className="menu fig-find-menu">
+              <p className="menu-heading">{t('session:find.scope')}</p>
+              {kinds.map(({ kind, Icon, on }) => (
+                <span className="fig-find-kind" key={kind}>
+                  <Icon />
+                  <span>{t(`session:find.kind.${kind}`)}</span>
+                  {on && <Check className="menu-check" />}
+                </span>
+              ))}
+            </div>
+            <p className="fig-find-reply">
+              {before}
+              <mark className="fig-find-current">{FIND_EXAMPLE}</mark>
+              {after}
+            </p>
+          </div>
+        </div>
+      );
+    }
     // The queue as it comes out from behind the message box while Claude works, in the tray's own classes.
     case 'queue':
       return (
@@ -245,6 +349,30 @@ export default function Figure({
           <p className="fig-cache-note">{t('help:figures.cache.note')}</p>
         </div>
       );
+    // The account page with an API key kept beside the subscription, and the session showing what it costs.
+    case 'api-key':
+      return (
+        <div className="fig fig-export fig-api-key" aria-hidden="true">
+          <p className="fig-label">{t('account:credential.use')}</p>
+          <div className="segmented">
+            <button type="button" tabIndex={-1} aria-pressed={false}>
+              {t('account:credential.subscription')}
+            </button>
+            <button type="button" tabIndex={-1} aria-pressed>
+              {t('account:credential.apiKeyBilled')}
+            </button>
+          </div>
+          <p className="fig-label">
+            <KeyRound /> API key
+          </p>
+          <p>
+            <code>sk-ant-…a1B2</code> <small>{t('account:apiKey.inUse')}</small>
+          </p>
+          <p className="fig-label">{t('help:figures.apiKey.session')}</p>
+          <span className="quota-note">{t('session:quota.apiKeyCost', { cost: '$0.42' })}</span>
+          <p className="fig-quota-note">{t('account:credential.useDetail')}</p>
+        </div>
+      );
     case 'quota':
       return (
         <div className="fig fig-quota" aria-hidden="true">
@@ -304,6 +432,32 @@ export default function Figure({
             </div>
           )}
           <p className="fig-side-tip">{t('help:figures.devices.tip')}</p>
+        </div>
+      );
+    // The project's "Memory…" dialog, its list as the dialog draws it.
+    case 'shared-memory':
+      return (
+        <div className="fig fig-export" aria-hidden="true">
+          <p className="fig-dialog-title">{t('help:figures.shared-memory.title')}</p>
+          <p className="fig-label">{t('help:figures.shared-memory.shared')}</p>
+          <MemoryMembers
+            members={[
+              {
+                computer: other,
+                server: false,
+                name: 'app',
+                path: '/home/me/app',
+                reason: 'remote',
+              },
+              {
+                computer: here,
+                server: false,
+                name: 'app-fix',
+                path: 'D:\\work\\app-fix',
+                reason: 'manual',
+              },
+            ]}
+          />
         </div>
       );
     case 'sync':
@@ -370,6 +524,33 @@ export default function Figure({
             <span>
               <Brain /> {t('help:figures.folders.records')}
             </span>
+          </div>
+        </div>
+      );
+    case 'file-path':
+      return (
+        <div className="fig fig-folders fig-file-path" aria-hidden="true">
+          <div className="fig-crumb">
+            <ArrowUp className="fig-path-up" />
+            <span>
+              <b className="fig-pulse">{t('files:drives')}</b> › D: › projects
+            </span>
+            <i className="fig-pulse">
+              <TextCursorInput />
+            </i>
+          </div>
+          <ul className="fig-path-drives">
+            <li>
+              <HardDrive /> C:
+            </li>
+            <li className="current">
+              <HardDrive /> D:
+            </li>
+          </ul>
+          <div className="fig-crumb fig-path-box">
+            <ArrowUp className="fig-path-up" />
+            <span>D:\projects\app\README.md</span>
+            <CornerDownLeft />
           </div>
         </div>
       );
@@ -612,7 +793,10 @@ export default function Figure({
             <span className="fig-browser-button">
               <i />
               <span className="fig-browser-pointer">
-                <MousePointer2 />
+                {/* Claude's arrow as the page draws it (browser-agent.mjs pointerScript). */}
+                <svg viewBox="0 0 24 25">
+                  <path d="M2.97 4.6Q3 3 4.17 4.09L15.65 14.8Q17.26 16.3 15.1 15.89L9.26 14.77Q7.88 14.51 7.12 15.68L3.86 20.66Q2.66 22.5 2.7 20.3Z" />
+                </svg>
                 <b>Claude</b>
               </span>
             </span>

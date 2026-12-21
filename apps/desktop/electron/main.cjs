@@ -12,6 +12,7 @@ const {
   dialog,
   shell,
   clipboard,
+  ClipboardItem,
   net,
   nativeTheme,
   protocol,
@@ -29,6 +30,7 @@ const {
 } = require('node:fs');
 const { copyFile, readFile, stat, writeFile } = require('node:fs/promises');
 const { gitBranch } = require('./git-branch.cjs');
+const { writeFiles, stillCopied } = require('./clipboard-files.cjs');
 const fileLinks = require('./file-links.cjs');
 const { asOnDisk } = require('./disk-path.cjs');
 const { openLog } = require('./client-log.cjs');
@@ -36,7 +38,7 @@ const { loadProfiles, encodeProfiles, profileFile } = require('./connection-prof
 const { hostname, tmpdir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
-const { mkdir, readdir, rmdir, unlink } = require('node:fs/promises');
+const { mkdir, readdir, rm, rmdir, unlink } = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const { BridgePool } = require('./bridge-pool.cjs');
 const bridges = new BridgePool((count) => keepAwake(count > 0));
@@ -107,6 +109,12 @@ app.on('second-instance', (_event, _argv, _directory, asked) =>
 app.on('activate', showWindow);
 
 // Window preferences and the optional saved sign-in live in the user's profile, outside the install directory.
+// The programs that come with the client: beside it once installed, in the source tree while it is developed.
+const vendorDirectory = () =>
+  process.env.PROXY_VENDOR_DIR ??
+  (app.isPackaged ? path.join(process.resourcesPath, 'vendor') : path.join(__dirname, '../vendor'));
+const powershellPath = () =>
+  app.isPackaged ? path.join(vendorDirectory(), 'pwsh/pwsh.exe') : 'pwsh.exe';
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 function readSettings(file = settingsPath()) {
   try {
@@ -266,7 +274,9 @@ async function panel(profileId = 'default') {
   const { createFiles } = await import(
     pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href
   );
-  return panelFiles.get(String(profileId), createFiles);
+  return panelFiles.get(String(profileId), (opts) =>
+    createFiles({ powershell: powershellPath(), ...opts }),
+  );
 }
 const closePanel = (profileId) => panelFiles.close(String(profileId));
 
@@ -304,6 +314,9 @@ handle('panel:mkdir', async (_event, target, directory, profileId) =>
 handle('panel:rename', async (_event, target, from, to, profileId) =>
   (await panel(profileId)).rename(text(target), text(from), text(to)),
 );
+handle('panel:rename-local', async (_event, from, to, profileId) =>
+  (await panel(profileId)).renameLocal('local', texts(from), texts(to)),
+);
 handle('panel:remove', async (_event, target, files, profileId) =>
   (await panel(profileId)).remove(text(target), texts(files)),
 );
@@ -321,9 +334,9 @@ handle('panel:transfer', async (event, id, request, profileId = 'default') => {
     ).transfer({
       from: { target: text(request?.from?.target), paths: texts(request?.from?.paths) },
       to: { target: text(request?.to?.target), dir: text(request?.to?.dir) },
-      conflict: ['replace', 'skip', 'resume'].includes(request?.conflict)
+      conflict: ['replace', 'skip', 'resume', 'exclusive'].includes(request?.conflict)
         ? request.conflict
-        : 'replace',
+        : 'exclusive',
       signal: controller.signal,
       progress: (report) => {
         if (!event.sender.isDestroyed())
@@ -345,19 +358,55 @@ handle('panel:changes', async (_event, directory) => {
   const { gitChanges } = await import(pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href);
   return gitChanges(text(directory));
 });
-// Dragging a file of this computer out of the panel, to the desktop or a folder window. It has to start while
-// the drag does, so it is a message, not a request.
-ipcMain.on('panel:drag', (event, file) => {
-  if (!event.senderFrame.url.startsWith('file://') || typeof file !== 'string') return;
+// Dragging files and folders of this computer out of the panel, to the desktop, a folder window or another program,
+// or onto a folder of the panel. It has to start while the drag does, so it is a message, not a request.
+ipcMain.on('panel:drag', (event, files) => {
+  if (
+    !event.senderFrame.url.startsWith('file://') ||
+    !Array.isArray(files) ||
+    !files.length ||
+    files.some((item) => typeof item !== 'string' || !path.isAbsolute(item))
+  )
+    return;
   event.sender.startDrag({
-    file,
+    file: files[0],
+    files,
     icon: nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 32 }),
   });
 });
 handle('clipboard:write', (_event, text) => {
   if (typeof text !== 'string') throw new Error('Expected clipboard text');
-  clipboard.writeText(text);
+  return clipboard.writeText(text);
 });
+// Files of this computer copied in the panel: on the system clipboard as files, which a folder window, a chat program
+// or the message box pastes.
+handle('clipboard:files', async (_event, paths, options) => {
+  if (
+    !Array.isArray(paths) ||
+    !paths.length ||
+    paths.some((item) => typeof item !== 'string' || !path.isAbsolute(item))
+  )
+    throw new Error('Expected file paths');
+  return writeFiles(paths, { clipboard, ClipboardItem, cut: options?.cut === true });
+});
+handle('clipboard:matches', (_event, receipt) => stillCopied(clipboard, receipt));
+// Files of another computer copied in the panel are fetched first, each copy into a folder of its own; a week later
+// the folder is removed at start.
+const copiedDirectory = () => path.join(own(), 'copied');
+handle('clipboard:folder', async () => {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const folder = path.join(copiedDirectory(), `${stamp}-${randomUUID().slice(0, 6)}`);
+  await mkdir(folder, { recursive: true });
+  return folder;
+});
+async function clearCopiedFiles() {
+  for (const name of await readdir(copiedDirectory()).catch(() => [])) {
+    const folder = path.join(copiedDirectory(), name);
+    const age = Date.now() - (await stat(folder).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs;
+    if (age > 7 * 24 * 3600 * 1000)
+      await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+}
 // The official sign-in page and this project's own page open in the user's browser; nothing else is handed to the
 // system.
 handle('external:open', async (event, target) => {
@@ -451,7 +500,7 @@ handle('path:act', async (event, action, target, options) => {
     if (size > 1024 * 1024) return t('desktop:open.tooLarge');
     const bytes = await readFile(file);
     if (bytes.includes(0)) return t('desktop:open.notText');
-    clipboard.writeText(bytes.toString('utf8'));
+    await clipboard.writeText(bytes.toString('utf8'));
     return t('desktop:open.copied');
   }
   if (action === 'save') {
@@ -651,14 +700,10 @@ handle('proxy:connect', async (event, config) => {
     mcpHub: mcpHubModule,
     BgServiceManager,
   } = await import(pathToFileURL(path.join(__dirname, 'proxy-bridge.mjs')).href);
-  const vendor =
-    process.env.PROXY_VENDOR_DIR ??
-    (app.isPackaged
-      ? path.join(process.resourcesPath, 'vendor')
-      : path.join(__dirname, '../vendor'));
+  const vendor = vendorDirectory();
   const openssh = process.env.PROXY_OPENSSH_DIR ?? path.join(vendor, 'openssh');
   const id = connectionId;
-  const powershell = app.isPackaged ? path.join(vendor, 'pwsh/pwsh.exe') : 'pwsh.exe';
+  const powershell = powershellPath();
   const scriptDirectory = app.isPackaged
     ? path.join(process.resourcesPath, 'app.asar.unpacked/electron')
     : undefined;

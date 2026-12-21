@@ -95,6 +95,7 @@
   height: 14px;
 }
 .browser-tab {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -207,22 +208,47 @@ svg.browser-favicon {
   border-radius: 50%;
   animation: browser-spin 0.8s linear infinite;
 }
+/* Claude at work in the browser: a still dot. Only as Claude starts (`fresh`, BusyDot in BrowserPanel.tsx) does a
+   ring spread from it, twice, in what the compositor draws by itself; a dot moving the whole time drew the window
+   again at every frame. */
 @keyframes browser-pulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--claude) 55%, transparent);
+  from {
+    opacity: 0.55;
+    transform: scale(1);
   }
-  70%,
-  100% {
-    box-shadow: 0 0 0 6px transparent;
+  to {
+    opacity: 0;
+    transform: scale(2.5);
   }
 }
 .browser-pulse {
+  position: relative;
   width: 8px;
   height: 8px;
   flex: none;
   border-radius: 50%;
   background: var(--claude);
-  animation: browser-pulse 1.4s ease-out infinite;
+}
+.browser-pulse.fresh::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--claude);
+  opacity: 0;
+  animation: browser-pulse 1s ease-out 2;
+}
+/* A page waits for an answer while the panel shows something else. */
+.browser-tab .browser-dialog-dot,
+.titlebar .browser-dialog-dot {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-pulse.fresh::after {
+    animation: none;
+  }
 }
 
 /* Back, forward, the address, and what else is done to the page. */
@@ -300,7 +326,7 @@ button.browser-site-chip:hover {
 .browser-site-chip.plain {
   color: var(--faint);
 }
-.browser-site-chip.access-allow,
+.browser-site-chip.access-allow:not(.insecure),
 .browser-access .access-allow[aria-checked='true'] {
   color: var(--ok);
 }
@@ -462,6 +488,41 @@ button.browser-site-chip:hover {
   object-fit: cover;
   object-position: top left;
 }
+/* A page's alert or confirm, at the top of the page as a browser puts it. */
+.browser-page-dialog {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 2;
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  padding: 16px 18px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 15px 50px light-dark(#1d293426, #00000080);
+  transform: translateX(-50%);
+}
+.browser-page-dialog p {
+  overflow-y: auto;
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.browser-page-dialog .dialog-actions {
+  margin-top: 14px;
+}
+/* A tab whose page waits for such an answer. */
+.browser-dialog-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warn);
+}
 .browser-message,
 .browser-start {
   display: flex;
@@ -488,8 +549,13 @@ button.browser-site-chip:hover {
 .browser-message small {
   max-width: 100%;
   overflow-wrap: anywhere;
+  text-align: center;
 }
-.browser-message .button {
+.browser-message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   margin-top: 6px;
 }
 .browser-start {
@@ -872,4 +938,71 @@ dialog:has(.browser-dialog) {
 }
 .browser-history button:hover {
   background: var(--hover);
+}
+/* Beside the address, as a browser says it of a page whose connection is not safe: grey for a plain page, red for
+   one whose certificate warning the user went past. */
+.browser-not-secure {
+  flex: none;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.browser-not-secure:hover {
+  background: var(--hover);
+}
+.browser-not-secure.passed,
+.browser-not-secure.refused {
+  color: var(--danger);
+  font-weight: 600;
+}
+/* A page refused for its certificate, warned of as a browser does. */
+.browser-certificate-warning > svg {
+  color: var(--danger);
+}
+.browser-certificate-warning > small {
+  max-width: 460px;
+}
+.browser-certificate-warning code {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.browser-certificate-advanced {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 460px;
+  margin-top: 6px;
+}
+.browser-certificate-proceed {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--danger);
+  font-size: 12.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.browser-certificate dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+}
+.browser-certificate dt {
+  color: var(--muted);
+}
+.browser-certificate dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.browser-certificate code {
+  font-size: 12px;
+}
+.browser-certificate > p {
+  margin: 0 0 14px;
 }

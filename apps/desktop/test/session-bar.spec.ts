@@ -27,7 +27,7 @@ const figures = {
   firstRecordAt: '2026-10-01T00:00:00.000Z',
 };
 
-// A session whose figures the service sums up on request.
+// A session whose figures the service sums up on request; `elsewhere`, one on another computer, connected or not.
 async function open(
   page: Page,
   stats: Record<string, unknown> = figures,
@@ -35,13 +35,16 @@ async function open(
   percentage = 8,
   protocolVersion = PROTOCOL_VERSION,
   quota: { pool?: ServerPoolState; accountId?: string; limits?: NativeMetrics['rateLimits'] } = {},
+  elsewhere?: 'online' | 'offline',
 ) {
   if (on) await switchOn(page);
   const commands: string[] = [];
   const now = new Date().toISOString();
   const connectionId = randomUUID();
   const runId = randomUUID();
+  const other = { id: randomUUID(), name: '另一台电脑', platform: 'darwin' as const };
   const session: Session = {
+    ...(elsewhere ? { device: other } : {}),
     id: randomUUID(),
     title: '会话栏',
     autoTitle: false,
@@ -61,7 +64,11 @@ async function open(
     route.onMessage((raw) => {
       const message = JSON.parse(String(raw));
       commands.push(message.type);
-      if (message.type === 'device') return;
+      if (message.type === 'device') {
+        if (elsewhere === 'online')
+          reply({ type: 'devices', devices: [{ ...other, ready: true }] });
+        return;
+      }
       if (message.type === 'auth') {
         if (message.protocolVersion !== protocolVersion) {
           reply({
@@ -170,6 +177,8 @@ async function open(
   await page.getByRole('button', { name: '连接', exact: true }).click();
   const expand = page.getByRole('button', { name: '展开会话列表', exact: true });
   if (await expand.isVisible()) await expand.click();
+  if (elsewhere)
+    await page.getByRole('button', { name: '展开其他设备的会话', exact: true }).click();
   await page
     .locator('.session-row')
     .filter({ hasText: session.title })
@@ -375,6 +384,35 @@ test('the strip is one centred row with the context ring, which leaves the toolb
   await page.keyboard.press('Escape');
   await expect(card).toBeHidden();
   await page.screenshot({ path: resolve('.local/screenshots/session-bar-row.png') });
+});
+
+// Worked on from here, another computer's session shows its bar as this computer's do: with the bar on, the
+// context ring is nowhere else.
+test('a session on another connected computer has the bar and its context card', async ({
+  page,
+}) => {
+  await open(page, figures, true, 8, PROTOCOL_VERSION, {}, 'online');
+  await expect(page.locator('.elsewhere-bar')).toContainText('作用于那台电脑');
+  const context = page.locator('.session-bar .session-bar-part.context');
+  await expect(context.locator('button')).toHaveText('8%');
+  await page.screenshot({ path: resolve('.local/screenshots/session-bar-elsewhere.png') });
+  await context.locator('button').click();
+  const card = context.getByRole('dialog', { name: '上下文窗口' });
+  await expect(card.locator('dd')).toHaveText([
+    '16,000 tok',
+    '200,000 tok',
+    '92%',
+    'claude-haiku-5-5',
+  ]);
+  await page.screenshot({ path: resolve('.local/screenshots/session-bar-elsewhere-context.png') });
+});
+
+// With that computer gone the session is only read, and its bar is read with it, under the note in place of the input box.
+test('a session on a computer that is not connected keeps its bar', async ({ page }) => {
+  await open(page, figures, true, 8, PROTOCOL_VERSION, {}, 'offline');
+  await expect(page.locator('.elsewhere-bar')).toContainText('不在线');
+  await expect(page.locator('.session-bar .session-bar-part.context > button')).toHaveText('8%');
+  await page.screenshot({ path: resolve('.local/screenshots/session-bar-offline.png') });
 });
 
 test('with the bar off the context ring stays in the toolbar', async ({ page }) => {

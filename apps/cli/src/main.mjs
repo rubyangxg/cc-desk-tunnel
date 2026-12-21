@@ -2,7 +2,12 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { FORCED_UPGRADE_SINCE, projectOf } from '@cc-desk-tunnel/protocol';
+import {
+  FORCED_UPGRADE_SINCE,
+  MAX_FRAME_BYTES,
+  MESSAGE_LIMIT,
+  projectOf,
+} from '@cc-desk-tunnel/protocol';
 import { upgradeService } from '../../desktop/electron/service-upgrade.mjs';
 import { Config, hostOf, sameService, serviceKey } from './config.mjs';
 import { Service, proxyFor } from './connection.mjs';
@@ -11,6 +16,7 @@ import { pad, pick } from './picker.mjs';
 import { choices, entries, parse, readRemote, save, shown } from './settings.mjs';
 import { discard, protect, revealLater } from './secret.mjs';
 import { bundled, components, desktop, releasePage, version } from './runtime.mjs';
+import { Draft } from './compose.mjs';
 import { relay, standby } from './terminal.mjs';
 import { badge } from './identity.mjs';
 import { offeredFor, watchForwards } from '../../desktop/electron/forward-rules.mjs';
@@ -18,9 +24,12 @@ import { acquireMcpHub } from '../../desktop/electron/mcp-hub.mjs';
 import { BgServiceManager } from '../../desktop/electron/bg-manager.mjs';
 import { desktopCarries, markOnline, onlineAt, stayOnline } from './online.mjs';
 import { forwardCommand } from './forward.mjs';
+import { accountCommand } from './account.mjs';
 import { mcpCommand } from './mcp.mjs';
+import { memoryCommand, sessionMemoryLine } from './memory.mjs';
+import { devicesCommand } from './devices.mjs';
 import { FIRST_UPGRADABLE, download, install } from './upgrade.mjs';
-import { EXIT } from './agent.mjs';
+import { EXIT, said } from './agent.mjs';
 import { serveAcp } from './acp.mjs';
 import { failureText, t, useLanguage, wordsOf } from './i18n.mjs';
 import {
@@ -496,7 +505,14 @@ async function configure(config, values, [name, ...words]) {
       if (name) throw error;
       say(dim(t('cli:config.localOnly', { reason: failureText(error) })));
     }
-  const list = () => entries({ waits: config.waits, language: config.language, ...remote });
+  const list = () =>
+    entries({
+      waits: config.waits,
+      language: config.language,
+      compose: config.compose,
+      composeOpen: config.composeOpen,
+      ...remote,
+    });
   try {
     if (name) {
       const entry = list().find((item) => item.name === name);
@@ -697,6 +713,15 @@ async function show(config, values, service, session, fresh) {
     say(
       `${service.identity ? `${badge(service.identity, process.stderr.isTTY)}  ` : ''}${place}  ${dim(t('cli:open.session'))} ${session.title}${fresh ? dim(t('cli:open.new')) : ''}`,
     );
+    // Memory shared with other projects, or another project's chosen for the session: a line of its own.
+    const memory =
+      !values.json &&
+      sessionMemoryLine(
+        service.sessions.get(session.id) ?? session,
+        service.projects,
+        service.serverDeviceId,
+      );
+    if (memory) say(dim(memory));
   };
   introduce(fresh);
   if (newer(service.update)) say(notice(newer(service.update)));
@@ -725,6 +750,10 @@ async function show(config, values, service, session, fresh) {
     let away;
     // Opened again from standing by: a terminal the service will not open (out of room, say) is a reason to stand by.
     let again = false;
+    // What is written in the compose box stays for this run, through reconnecting and standing by.
+    const draft = values['no-compose'] || config.compose === false ? undefined : new Draft();
+    // Open as the terminal is first shown, where asked for; after that its key opens and closes it.
+    let open = values.compose || config.composeOpen === true;
     for (;;) {
       let result;
       let unwatch;
@@ -743,10 +772,15 @@ async function show(config, values, service, session, fresh) {
         unwatch = service.tunnel ? undefined : shared(service);
         // Standing by, the window is ccdt's again, no longer named as Claude Code named it.
         if (away && process.stdout.isTTY) process.stdout.write(`\x1b]0;${named('ccdt')}\x07`);
+        const opening = !away && open;
+        if (!away) open = false;
         result = away
           ? await standby(service, away, dim(t('cli:standby.keys')))
           : await relay(service, session.id, shown, process.stdin, process.stdout, {
               name: service.identity?.name,
+              draft,
+              key: config.compose || undefined,
+              open: opening,
             });
       } catch (error) {
         unwatch?.();
@@ -980,16 +1014,36 @@ async function agentCommand(config, values, command, rest) {
     await context.done();
   }
 }
-async function commandFor(context, values, command, rest) {
+
+// Bound the raw input as it arrives, then apply the protocol's character limit after trimming.
+async function readPipedText(text, input) {
+  if (text.trim() || input.isTTY) return text;
+  const tooLong = () => said(t('cli:task.pipeTooLong', { limit: MESSAGE_LIMIT }));
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of input) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > MAX_FRAME_BYTES) throw tooLong();
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const message = Buffer.concat(chunks).toString('utf8').trim();
+  if (message.length > MESSAGE_LIMIT) throw tooLong();
+  return message;
+}
+
+export async function commandFor(context, values, command, rest, input = process.stdin) {
   if (values.print) {
-    let prompt = [command, ...rest].filter((word) => word !== undefined).join(' ');
-    if (!prompt.trim() && !process.stdin.isTTY) {
-      for await (const chunk of process.stdin) prompt += chunk;
-    }
+    const prompt = await readPipedText(
+      [command, ...rest].filter((word) => word !== undefined).join(' '),
+      input,
+    );
     return await printTask(context, values, prompt);
   }
   const [ref, ...words] = rest;
-  if (command === 'tell') return await tell(context, values, ref, words.join(' '));
+  if (command === 'tell') {
+    if (!ref?.trim()) throw said(t('cli:session.idNeeded'));
+    return await tell(context, values, ref, await readPipedText(words.join(' '), input));
+  }
   if (command === 'deny') return await deny(context, values, ref, words.join(' '));
   if (command === 'answer') return await answer(context, values, ref, words);
   return await AGENT_COMMANDS[command](context, values, ref);
@@ -1080,6 +1134,8 @@ export async function main(argv) {
         fingerprint: { type: 'string' },
         'token-stdin': { type: 'boolean' },
         'no-save': { type: 'boolean' },
+        compose: { type: 'boolean' },
+        'no-compose': { type: 'boolean' },
         'no-verify': { type: 'boolean' },
         all: { type: 'boolean' },
         here: { type: 'boolean' },
@@ -1108,6 +1164,18 @@ export async function main(argv) {
     if (command === 'config') return await configure(config, values, rest);
     if (command === 'logout') return await logout(config, values);
     if (command === 'server') return await chooseServer(config, values);
+    if (command === 'account') {
+      // Managing the account runs no command on this computer.
+      service = await signIn(config, values, !!values.json, false);
+      const code = await accountCommand(service, rest, {
+        say,
+        out: (text) => process.stdout.write(text),
+        json: !!values.json,
+        readSecret,
+      });
+      await service.close();
+      return code;
+    }
     if (command === 'forward')
       return await forwardCommand(config.paths.desktop, (await target(config, values)).url, rest, {
         say,
@@ -1237,6 +1305,34 @@ export async function main(argv) {
         await mcpLease?.release();
       }
     }
+    // The memory of this folder's project: read and changed on the service, no command runs on this computer.
+    if (command === 'memory')
+      return await memoryCommand(
+        {
+          here: process.cwd(),
+          deviceId: config.device(),
+          connect: () => signIn(config, values, !!values.json, false),
+          out: (text) => process.stdout.write(`${text}\n`),
+          err: say,
+          input: process.stdin,
+          output: process.stderr,
+          tty: process.stdout.isTTY,
+        },
+        values,
+        rest,
+      );
+    if (command === 'devices')
+      return await devicesCommand(
+        {
+          deviceId: config.device(),
+          connect: () => signIn(config, values, !!values.json, false),
+          out: (text) => process.stdout.write(`${text}\n`),
+          err: say,
+          tty: process.stdout.isTTY,
+        },
+        values,
+        rest,
+      );
     if (AGENT_COMMANDS[command]) return await agentCommand(config, values, command, rest);
     if (command && !['new', 'open', 'sessions', 'usage'].includes(command))
       return (say(`${t('cli:unknownCommand', { command })}\n\n${help()}`), 2);
@@ -1320,6 +1416,8 @@ export async function main(argv) {
       const response = await service.request({
         type: 'session.create',
         title: (rest.join(' ') || basename(here) || here).slice(0, 120),
+        // Not named by the user: the folder's name stands in until Claude Code gives the session a title.
+        ...(!rest.length && { autoTitle: true }),
         projectPath: here,
       });
       session = service.sessions.get(response.sessionId) ?? {

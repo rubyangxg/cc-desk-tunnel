@@ -1304,7 +1304,7 @@ test('offline mode cannot open a native terminal or accept unauthenticated termi
   assert.ok(error.type === 'connection.error' && error.code === 'terminal_inactive');
 });
 
-test('restart marks pending native sends unconfirmed and never queues them again', (t) => {
+test('restart distinguishes a local send from one already handed to the SDK and never queues them again', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'cc-desk-tunnel-input-recovery-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const store = new SessionStore(directory);
@@ -1963,6 +1963,87 @@ test('the projects are kept by the service, told to every window, and named or r
   assert.deepEqual([back.length, back[0].root], [1, list[0].root]);
 });
 
+test('computers report their projects’ remotes; the same one shares a memory, which the user links, unlinks and picks for a session', async (t) => {
+  const f = await fixture(t);
+  const laptop = { id: randomUUID(), name: '笔记本' };
+  const desk = await f.connect();
+  const away = await f.connect(laptop);
+  const told = async (check: (list: Project[]) => boolean) => {
+    const message = await desk.wait((item) => item.type === 'projects' && check(item.projects));
+    assert.ok(message.type === 'projects');
+    return message.projects;
+  };
+  await desk.request({ type: 'project.add', path: 'D:\\项目' });
+  await away.request({ type: 'project.add', path: '/home/me/项目' });
+  await away.request({ type: 'project.add', path: '/home/me/其他' });
+  // Read again by the service: the user and password never count.
+  desk.send({
+    type: 'project.remotes',
+    remotes: [{ path: 'D:\\项目', remote: 'https://me:secret@github.com/me/app.git' }],
+  });
+  away.send({
+    type: 'project.remotes',
+    remotes: [
+      // As the clients send it: normalized on the computer.
+      { path: '/home/me/项目', remote: 'github.com/me/app' },
+      { path: '/home/me/其他', remote: null },
+      // Not a project of this computer: left alone.
+      { path: 'D:\\项目', remote: 'git@github.com:me/else' },
+    ],
+  });
+  const shared = await told(
+    (projects) => projects.filter((project) => project.memory).length === 2,
+  );
+  const [mine, theirs, other] = ['D:\\项目', '/home/me/项目', '/home/me/其他'].map((path) =>
+    shared.find((project) => project.path === path)!,
+  );
+  assert.equal(mine.remote, 'github.com/me/app');
+  assert.equal(mine.memory?.group, theirs.memory?.group);
+  assert.equal(other.memory, undefined);
+  // Unlinked from the desk, and linked again to another project of the laptop's, away or not.
+  const unlinked = await desk.request({ type: 'project.memory.unlink', path: 'D:\\项目' });
+  assert.ok(unlinked.type === 'response' && unlinked.ok);
+  await told((projects) =>
+    projects.some((project) => project.path === 'D:\\项目' && project.memory?.manual),
+  );
+  const linked = await desk.request({
+    type: 'project.memory.link',
+    path: 'D:\\项目',
+    to: { deviceId: laptop.id, path: '/home/me/其他' },
+  });
+  assert.ok(linked.type === 'response' && linked.ok);
+  const relinked = await told((projects) =>
+    projects.some((project) => project.path === '/home/me/其他' && project.memory),
+  );
+  assert.equal(
+    relinked.find((project) => project.path === 'D:\\项目')?.memory?.group,
+    relinked.find((project) => project.path === '/home/me/其他')?.memory?.group,
+  );
+  // A session picks another project's memory, and every window hears of it.
+  const made = await desk.request({
+    type: 'session.create',
+    title: '会话',
+    projectPath: 'E:\\别处',
+    plain: true,
+  });
+  assert.ok(made.type === 'response' && made.sessionId);
+  const chosen = await desk.request({
+    type: 'session.memory',
+    sessionId: made.sessionId,
+    project: { deviceId: laptop.id, path: '/home/me/项目' },
+  });
+  assert.ok(chosen.type === 'response' && chosen.ok);
+  const heard = await away.wait(
+    (item) =>
+      item.type === 'session.updated' &&
+      item.session.id === made.sessionId &&
+      !!item.session.memory,
+  );
+  assert.ok(heard.type === 'session.updated');
+  assert.deepEqual(heard.session.memory, { device: laptop.id, path: '/home/me/项目' });
+  assert.equal(f.server.store.memoryOf(heard.session)?.shared, true);
+});
+
 test('a session is started on or moved to a project of another connected computer, and nowhere else', async (t) => {
   const f = await fixture(t);
   const laptop = { id: randomUUID(), name: '笔记本' };
@@ -2236,6 +2317,88 @@ test('the service’s identity is kept with its data and told to every window, a
   one.send({ type: 'identity.update', requestId: randomUUID(), identity: null });
   await told(late, null);
   assert.equal(existsSync(join(f.directory, 'identity.json')), false);
+});
+
+test('a computer the user names is called so in every window, its own name beside, and keeps its host name for sessions', async (t) => {
+  const f = await fixture(t);
+  const ok = (message: ServerMessage) => message.type === 'response' && message.ok;
+  const laptop = { id: randomUUID(), name: 'LAPTOP-7Q2' };
+  const desk = await f.connect();
+  let away = await f.connect(laptop);
+  assert.ok(ok(await away.request({ type: 'project.add', path: 'E:\\work' })));
+  const listed = async (
+    client: Client,
+    check: (entry: Extract<ServerMessage, { type: 'devices' }>['devices'][number]) => boolean,
+  ) => {
+    const message = await client.wait(
+      (item) =>
+        item.type === 'devices' &&
+        item.devices.some((entry) => entry.id === laptop.id && check(entry)),
+    );
+    assert.ok(message.type === 'devices');
+    return message.devices.find((entry) => entry.id === laptop.id)!;
+  };
+  const { host } = await listed(desk, (entry) => !entry.hostname);
+  assert.equal(host, 'device-laptop-7q2');
+  // Named from the desk: every window calls it so, with its own name beside; the records keep the computer's.
+  assert.ok(
+    ok(await desk.request({ type: 'device.rename', deviceId: laptop.id, name: ' 书房笔记本 ' })),
+  );
+  await listed(
+    away,
+    (entry) =>
+      entry.name === '书房笔记本' && entry.hostname === 'LAPTOP-7Q2' && entry.host === host,
+  );
+  await desk.wait(
+    (item) =>
+      item.type === 'projects' &&
+      item.projects[0]?.device.name === '书房笔记本' &&
+      item.projects[0].device.hostname === 'LAPTOP-7Q2',
+  );
+  assert.equal(f.server.store.projects()[0].device.name, 'LAPTOP-7Q2');
+  // No two computers share a name, and the service's own is named by its identity instead.
+  const taken = await away.request({
+    type: 'device.rename',
+    deviceId: laptop.id,
+    name: device.name,
+  });
+  assert.ok(taken.type === 'response' && !taken.ok && taken.code === 'name_taken');
+  const watcher = new Client(f.url);
+  f.clients.push(watcher);
+  const ready = await watcher.open();
+  assert.ok(ready.type === 'ready');
+  const server = await desk.request({
+    type: 'device.rename',
+    deviceId: ready.serverDeviceId,
+    name: '云',
+  });
+  assert.ok(server.type === 'response' && !server.ok);
+  // It signs in under another host name: still called so, the new one beside, the same host name for sessions.
+  away.send({ type: 'leave' });
+  away.socket.terminate();
+  away = await f.connect({ ...laptop, name: 'LAPTOP-NEW' });
+  await listed(
+    desk,
+    (entry) =>
+      entry.name === '书房笔记本' && entry.hostname === 'LAPTOP-NEW' && entry.host === host,
+  );
+  await desk.wait(
+    (item) =>
+      item.type === 'projects' &&
+      item.projects[0]?.device.name === '书房笔记本' &&
+      item.projects[0].device.hostname === 'LAPTOP-NEW',
+  );
+  // An empty name gives it back its host name, and a window that signs in is told so.
+  assert.ok(ok(await desk.request({ type: 'device.rename', deviceId: laptop.id, name: '' })));
+  await listed(away, (entry) => entry.name === 'LAPTOP-NEW' && !entry.hostname);
+  const late = new Client(f.url);
+  f.clients.push(late);
+  const again = await late.open();
+  assert.ok(again.type === 'ready');
+  assert.deepEqual(
+    again.projects.map(({ device }) => [device.name, device.hostname]),
+    [['LAPTOP-NEW', undefined]],
+  );
 });
 
 test('every window is told how many messages wait in a session’s queue and whether it is paused', async (t) => {

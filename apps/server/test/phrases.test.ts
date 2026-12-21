@@ -58,6 +58,10 @@ const said: [ReturnType<typeof phrase>, string][] = [
     `令牌已生成但无法保存：${'EACCES'}`,
   ],
   [
+    phrase('service:account.apiKeySaveFailed', { detail: 'EACCES' }),
+    `无法保存 API key：${'EACCES'}`,
+  ],
+  [
     phrase('service:instructions.tooLong', { count: 64000 }),
     `全局说明超过 ${64000} 字，请在 ccdt 里用 /memory 编辑。`,
   ],
@@ -82,7 +86,7 @@ const said: [ReturnType<typeof phrase>, string][] = [
       requested: 'plan',
       reported: phrase('service:notice.modeUnknown'),
     }),
-    `请求审批模式 ${'plan'}；原生进程实际报告 ${'未知'}。`,
+    `请求的审批模式是 ${'plan'}，Claude Code 实际是 ${'未知'}。`,
   ],
   [
     phrase('service:notice.writesLost', {
@@ -186,6 +190,7 @@ const said: [ReturnType<typeof phrase>, string][] = [
   [phrase('service:bg.notFound', { name: 'dev-web' }), '没有名为“dev-web”的后台服务。'],
   [phrase('service:bg.stillRunning', { name: 'dev-web' }), '后台服务“dev-web”仍在运行，请先停止。'],
   [phrase('service:bg.alreadyRunning', { name: 'dev-web' }), '后台服务“dev-web”已在运行。'],
+  [phrase('service:device.nameTaken', { name: '书房' }), '已有电脑叫“书房”，换一个名字。'],
 ];
 
 test('in Chinese the service says what it said before it sent phrases', () => {

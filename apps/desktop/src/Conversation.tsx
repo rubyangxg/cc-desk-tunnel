@@ -1,6 +1,7 @@
 import { deliveryNames } from './transcript.ts';
 import {
   lazy,
+  PureComponent,
   Suspense,
   useContext,
   useEffect,
@@ -12,6 +13,7 @@ import {
 } from 'react';
 import {
   ArrowDown,
+  ArrowUp,
   ArrowUpToLine,
   Bot,
   Brain,
@@ -42,7 +44,7 @@ import { fileName, pieces } from './attachments.ts';
 import { describe, duration, summarize } from './activity.ts';
 import type { Category } from './activity.ts';
 import type { HistoryState, TaskProgress } from './client.ts';
-import { RunStatus, TaskLine, terminalState } from './RunStatus.tsx';
+import { RunStatus, TaskLine } from './RunStatus.tsx';
 import type { Clock } from './RunStatus.tsx';
 import QuestionCard, { questionsOf } from './QuestionCard.tsx';
 import PlanCard, { feedbackOf } from './PlanCard.tsx';
@@ -54,7 +56,13 @@ import type { Compact, Notice, TranscriptItem, Turn, Work } from './transcript.t
 import { CopyButton, copyText } from './copy.tsx';
 import { messageTime } from './messageTime.ts';
 import TurnStats from './TurnStats.tsx';
-import ConversationFind, { SearchExpanded } from './ConversationFind.tsx';
+import ConversationFind, {
+  createFindStore,
+  FindContext,
+  useReveals,
+  useSearching,
+} from './ConversationFind.tsx';
+import type { FindParts } from './ConversationFind.tsx';
 import { IconButton, Menu, Modal } from './ui.tsx';
 import { isMac } from './platform.ts';
 import type { MenuItem, MenuPosition } from './ui.tsx';
@@ -75,11 +83,23 @@ import { autoTranslate, loadTranslationSettings, useTranslationSettings } from '
 import { translatable } from './translation-text.ts';
 
 const RichText = lazy(() => import('./RichText.tsx'));
-const Rich = ({ text }: { text: string }) => (
-  <Suspense fallback={<p>{text}</p>}>
-    <RichText text={text} />
-  </Suspense>
-);
+// An earlier page can bring a reply that Markdown or one of its renderers cannot
+// display. Keep that message readable without unmounting the conversation and draft.
+class Rich extends PureComponent<{ text: string }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    const { text } = this.props;
+    if (this.state.failed) return <p className="plain-reply">{text}</p>;
+    return (
+      <Suspense fallback={<p>{text}</p>}>
+        <RichText text={text} />
+      </Suspense>
+    );
+  }
+}
 
 type Tool = Extract<TranscriptItem, { kind: 'tool' }>;
 // The service's time limit on a removal's approval (apps/server/src/approval-countdown.ts).
@@ -123,28 +143,48 @@ const icons: Record<Category, typeof Wrench> = {
   other: Wrench,
 };
 
-// A fold that the reader controls, except while something inside needs an answer.
+// What a find may look for in a call: its input, and its output as shown.
+const toolParts = (tool: Tool): FindParts => [
+  ['toolInput', tool.input],
+  ['toolOutput', tool.output || tool.liveOutput],
+];
+// What a find may look for in the steps a fold holds.
+const stepParts = (steps: Turn['steps']): FindParts =>
+  steps.flatMap((step): FindParts => {
+    if (step.kind === 'work')
+      return step.items.flatMap((item) =>
+        item.kind === 'tool' ? toolParts(item) : [['thinking', item.text] as const],
+      );
+    if (step.kind === 'assistant' || step.kind === 'notice' || step.kind === 'note')
+      return [['assistant', step.text]];
+    return [];
+  });
+
+// A fold that the reader controls, except while something inside needs an answer, or may hold what is being found.
 function Fold({
   className,
   forced = false,
+  find = [],
   summary,
   children,
 }: {
   className: string;
   forced?: boolean;
+  // What is inside, for a find to open the fold when it could be there.
+  find?: FindParts;
   // Given whether the fold is open, for a heading that shows what the open fold would show twice.
   summary: React.ReactNode | ((shown: boolean) => React.ReactNode);
   children: () => React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const searching = useContext(SearchExpanded);
-  const shown = open || forced || searching;
+  const found = useReveals(find);
+  const shown = open || forced || found;
   return (
     <details className={className} open={shown}>
       <summary
         onClick={(event) => {
           event.preventDefault();
-          if (!forced && !searching) setOpen(!open);
+          if (!forced && !found) setOpen(!open);
         }}
       >
         <ChevronRight className="fold-chevron" />
@@ -230,40 +270,6 @@ function LeaveDialog({ url, open, close }: { url: string; open: () => void; clos
   );
 }
 
-// Asked once before a terminal open elsewhere is closed for the session to go on here: what it costs is said, the turn
-// under way there being cut short.
-function ContinueDialog({
-  holder,
-  working,
-  close,
-  confirm,
-}: {
-  holder?: string;
-  working: boolean;
-  close: () => void;
-  confirm: () => void;
-}) {
-  const t = useT();
-  return (
-    <Modal title={t('session:terminal.continueTitle')} onClose={close}>
-      <p>
-        {holder
-          ? t('session:terminal.continueClose', { holder })
-          : t('session:terminal.continueCloseAnywhere')}
-      </p>
-      {working && <p>{t('session:terminal.continueCut')}</p>}
-      <div className="dialog-actions">
-        <button type="button" className="button secondary" onClick={close}>
-          {t('common:cancel')}
-        </button>
-        <button type="button" className="button primary" onClick={confirm}>
-          {t('session:terminal.continue')}
-        </button>
-      </div>
-    </Modal>
-  );
-}
-
 // What may be done with the task a running call waits on, in the call's line or in the heading of its shut group.
 function TaskActions({
   tool,
@@ -336,6 +342,7 @@ function ToolRow({ tool, active, live }: { tool: Tool; active: boolean; live: Li
     <Fold
       className={`tool ${failed ? 'failed' : ''}`}
       forced={approval}
+      find={toolParts(tool)}
       summary={
         <span className="tool-heading">
           {running ? <LoaderCircle className="spinning" /> : <Icon />}
@@ -365,11 +372,11 @@ function ToolRow({ tool, active, live }: { tool: Tool; active: boolean; live: Li
       {() => (
         <div className="tool-detail">
           <CopyButton text={tool.input} label={t('session:tool.copyInput')} />
-          <pre className="tool-input" data-search-content>
+          <pre className="tool-input" data-search-content="toolInput">
             {tool.input}
           </pre>
           {tool.liveOutput && !tool.output && (
-            <pre className="tool-output" data-search-content>
+            <pre className="tool-output" data-search-content="toolOutput">
               {tool.liveOutput}
             </pre>
           )}
@@ -378,7 +385,7 @@ function ToolRow({ tool, active, live }: { tool: Tool; active: boolean; live: Li
               {pictures.text && (
                 <>
                   <CopyButton text={pictures.text} label={t('session:tool.copyOutput')} />
-                  <pre className="tool-output" data-search-content>
+                  <pre className="tool-output" data-search-content="toolOutput">
                     {pictures.text}
                   </pre>
                 </>
@@ -397,10 +404,13 @@ function ToolRow({ tool, active, live }: { tool: Tool; active: boolean; live: Li
             tool.output && (
               <>
                 <CopyButton text={tool.output} label={t('session:tool.copyOutput')} />
-                <pre className="tool-output" data-search-content>
-                  {tool.exitCode !== null &&
-                    tool.exitCode !== undefined &&
-                    `${t('session:tool.exitCode', { code: tool.exitCode })}\n`}
+                <pre className="tool-output" data-search-content="toolOutput">
+                  {/* The program's own words, not the command's: not found by a search of its output. */}
+                  {tool.exitCode !== null && tool.exitCode !== undefined && (
+                    <span data-search-ignore>
+                      {`${t('session:tool.exitCode', { code: tool.exitCode })}\n`}
+                    </span>
+                  )}
                   {tool.output}
                 </pre>
               </>
@@ -491,6 +501,7 @@ function WorkItems({
           <Fold
             key={item.id}
             className="tool thinking-block"
+            find={[['thinking', item.text]]}
             summary={
               <span className="tool-heading">
                 <Brain />
@@ -501,7 +512,7 @@ function WorkItems({
           >
             {() => (
               <>
-                <div className="message-content tool-detail" data-search-content>
+                <div className="message-content tool-detail" data-search-content="thinking">
                   <Rich text={item.text} />
                 </div>
                 <ReplyTranslation id={item.id} text={item.text} />
@@ -537,6 +548,7 @@ function WorkGroup({
     <Fold
       className="work"
       forced={waiting}
+      find={stepParts([work])}
       summary={(shown) => (
         <span className="work-heading">
           {running && <LoaderCircle className="spinning" />}
@@ -642,8 +654,12 @@ function Message({
           <CopyButton text={item.text} />
         </div>
       )}
-      <div className="message-content" data-search-content data-copy-text={item.text}>
-        {user ? <Question text={item.text} /> : <Rich text={item.text} />}
+      <div
+        className="message-content"
+        data-search-content={user ? 'user' : 'assistant'}
+        data-copy-text={item.text}
+      >
+        {user ? <Question text={item.text} /> : <Rich key={item.id} text={item.text} />}
       </div>
       {!user && native && <ReplyTranslation id={item.id} text={item.text} />}
       {user && (
@@ -653,8 +669,8 @@ function Message({
               {t('session:message.terminal')}
             </span>
           )}
-          {item.delivery && (
-            <span className={`message-delivery${item.delivery === 'received' ? '' : ' unsettled'}`}>
+          {(item.delivery === 'not_sent' || item.delivery === 'unconfirmed') && (
+            <span className="message-delivery unsettled">
               {t(`session:delivery.${item.delivery}`)}
             </span>
           )}
@@ -688,6 +704,63 @@ function Message({
   );
 }
 
+// Messages sent while Claude works, waiting for its next step to take them: below the conversation, lighter, as
+// Claude Code shows the ones it queued, until Claude has them and they take their place in it.
+function PendingMessages({
+  messages,
+  now,
+  takeBack,
+}: {
+  messages: { id: string; text: string }[];
+  now?: { sent: boolean; run: () => void };
+  takeBack?: () => void;
+}) {
+  const t = useT();
+  // What the lighter colour means is said on hover, as are the buttons.
+  return (
+    <div className="pending-messages">
+      {messages.map((message) => (
+        <article
+          key={message.id}
+          className="message user joined pending"
+          title={t('session:pending.state')}
+        >
+          <div className="message-content" data-search-content="user" data-copy-text={message.text}>
+            <Question text={message.text} />
+          </div>
+        </article>
+      ))}
+      {(now || takeBack) && (
+        <div className="message-footer pending-footer">
+          {now && (
+            <button
+              type="button"
+              className="message-action"
+              aria-label={t('session:pending.now')}
+              title={t('session:pending.nowHint')}
+              disabled={now.sent}
+              onClick={now.run}
+            >
+              <ArrowUp />
+            </button>
+          )}
+          {takeBack && (
+            <button
+              type="button"
+              className="message-action"
+              aria-label={t('session:pending.edit')}
+              title={t('session:pending.editHint')}
+              onClick={takeBack}
+            >
+              <Pencil />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // A compaction of the context, in its place among the steps: under way with its timer, then what it compacted.
 function CompactMark({ item, active, now }: { item: Compact; active: boolean; now: number }) {
   const t = useT();
@@ -718,7 +791,7 @@ function NoticeLine({ item }: { item: Notice }) {
     <div
       className={`run-notice ${error ? 'failed' : ''}`}
       role={error ? 'alert' : 'status'}
-      data-search-content
+      data-search-content="assistant"
     >
       {item.text}
     </div>
@@ -849,6 +922,7 @@ function TurnView({
             <>
               <Fold
                 className="turn-process"
+                find={stepParts(turn.steps)}
                 summary={
                   <span className={turn.outcome}>
                     {[
@@ -910,8 +984,10 @@ export default function Conversation({
   stopTask,
   backgroundTask,
   stop,
-  continueHere,
+  terminalControl,
   edit,
+  pending = [],
+  takeBack,
   findRequest,
   here,
   hosts,
@@ -924,6 +1000,9 @@ export default function Conversation({
   // This window can open the files of the session's project: a desktop on the computer they are on.
   here: boolean;
   events: SessionEvent[];
+  // Sent while Claude works and not taken yet (see `pendingMessages`), and taking them back into the input box.
+  pending?: { id: string; text: string }[];
+  takeBack?: () => void;
   history: HistoryState | undefined;
   connected: boolean;
   native: boolean;
@@ -940,10 +1019,9 @@ export default function Conversation({
   // Ends one background task of the run, or the run with all of them.
   stopTask: (taskId: string) => void;
   // Sends the foreground task a call waits on to the background.
-  backgroundTask: (toolId: string) => void;
+  backgroundTask: (...toolIds: string[]) => void;
   stop: () => void;
-  // Closes the terminal that holds the session, wherever it is open, for the session to go on here.
-  continueHere: () => void;
+  terminalControl?: ReactNode;
   replyApproval: (
     runId: string,
     approvalId: string,
@@ -970,7 +1048,8 @@ export default function Conversation({
   ) => void;
 }) {
   const t = useT();
-  const turns = useMemo(() => conversation(events, t), [events, t]);
+  const hidden = useMemo(() => new Set(pending.map((message) => message.id)), [pending]);
+  const turns = useMemo(() => conversation(events, t, hidden), [events, t, hidden]);
   const shownSession = useRef(session?.id);
   shownSession.current = session?.id;
   // The AI's text and thinking, each translated once whole while automatic translation is on (translation.ts).
@@ -1006,7 +1085,7 @@ export default function Conversation({
     return last?.type === 'native.tasks' ? last.tasks : [];
   }, [events, session?.activeRun?.id]);
   const [findOpen, setFindOpen] = useState(false);
-  const [query, setQuery] = useState('');
+  const [findStore] = useState(createFindStore);
   const [loadError, setLoadError] = useState('');
   const loadEpoch = useRef<object>({});
   const loadSession = useRef(session?.id);
@@ -1034,7 +1113,6 @@ export default function Conversation({
   const [linkCard, setLinkCard] = useState<LinkCard | null>(null);
   // The web address a plain click asks about.
   const [leaving, setLeaving] = useState<string | null>(null);
-  const [continuing, setContinuing] = useState(false);
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const showLink = (element: Element, link: Link, note?: string) => {
     const box = element.getBoundingClientRect();
@@ -1050,14 +1128,13 @@ export default function Conversation({
   };
   const transcriptRoot = useRef<HTMLDivElement>(null);
   const lastFindRequest = useRef(findRequest);
-  const searching = findOpen && query.length > 0;
+  const searching = useSearching(findStore);
   const openFind = () => {
     leave();
     setFindOpen(true);
   };
   useEffect(() => {
     setFindOpen(false);
-    setQuery('');
     setLoadError('');
     setContextMenu(null);
     setCopyStatus('');
@@ -1107,6 +1184,12 @@ export default function Conversation({
       5000,
     );
   };
+  const foreground = (tool: Tool) =>
+    connected && ownsRun && session?.activeRun?.id === tool.runId && !!tool.taskId && !tool.endedAt;
+  const backgroundTools = (tools: Tool[]) => {
+    for (const tool of tools) sendTask(tool.id);
+    backgroundTask(...tools.map((tool) => tool.id));
+  };
   const live: Live = {
     now,
     busy,
@@ -1137,11 +1220,7 @@ export default function Conversation({
     },
     edit: edit && !running ? (item) => edit(item.id, item.text, item.delivery) : undefined,
     taskControl: (tool) =>
-      connected &&
-      ownsRun &&
-      session?.activeRun?.id === tool.runId &&
-      tool.taskId &&
-      !tool.endedAt &&
+      foreground(tool) &&
       // A command over in a moment is not worth buttons that would flash.
       now - Date.parse(tool.at) >= 3000
         ? taskSent.has(tool.id)
@@ -1152,10 +1231,7 @@ export default function Conversation({
       sendTask(tool.id);
       stopTask(tool.taskId!);
     },
-    backgroundTool: (tool) => {
-      sendTask(tool.id);
-      backgroundTask(tool.id);
-    },
+    backgroundTool: (tool) => backgroundTools([tool]),
     // The service's clock, which set the deadline; never more than the time limit, should the clocks disagree.
     countdown: (tool) =>
       tool.deadline
@@ -1163,6 +1239,20 @@ export default function Conversation({
         : undefined,
     hold: (tool) => holdApproval(tool.runId, tool.approvalId!),
   };
+  // A parallel command left in the foreground would still block the next model request.
+  // Target only the tasks shown for this turn, even if the request arrives after it ends.
+  const waitedOn = pending.length
+    ? steps
+        .flatMap((step) => (step.kind === 'work' ? step.items : step.kind === 'tool' ? [step] : []))
+        .filter((item): item is Tool => item.kind === 'tool' && foreground(item))
+    : [];
+  const ready = waitedOn.filter((tool) => !taskSent.has(tool.id));
+  const sendNow = waitedOn.length
+    ? {
+        sent: !ready.length,
+        run: () => backgroundTools(ready),
+      }
+    : undefined;
   const scroll = useRef<HTMLDivElement>(null);
   const pullStart = useRef<{ x: number; y: number } | null>(null);
   // A long press by finger keeps the system's own selection and copy: with our menu open its handles could not
@@ -1190,9 +1280,10 @@ export default function Conversation({
     follow.current = true;
     setAway(false);
   };
-  const loadMore = () => {
+  // Whether the page came; a find looking back stops when it did not.
+  const loadMore = async () => {
     if (!session || !connected || !history?.hasEarlier || history.loadingEarlier || history.loading)
-      return;
+      return false;
     setLoadError('');
     if (scroll.current)
       prependAnchor.current = {
@@ -1201,12 +1292,16 @@ export default function Conversation({
         top: scroll.current.scrollTop,
       };
     const epoch = loadEpoch.current;
-    void loadEarlier().catch((error: unknown) => {
-      if (loadEpoch.current !== epoch) return;
+    try {
+      await loadEarlier();
+      return true;
+    } catch (error) {
+      if (loadEpoch.current !== epoch || shownSession.current !== session.id) return false;
       prependAnchor.current = null;
-      if (error instanceof Error && error.name === 'AbortError') return;
+      if (error instanceof Error && error.name === 'AbortError') return false;
       setLoadError(error instanceof Error ? error.message : t('session:history.earlierFailed'));
-    });
+      return false;
+    }
   };
   useLayoutEffect(() => {
     prependAnchor.current = null;
@@ -1240,7 +1335,7 @@ export default function Conversation({
   }, [session?.id, findOpen]);
 
   return (
-    <SearchExpanded.Provider value={searching}>
+    <FindContext.Provider value={findStore}>
       {session && (
         <div className="conversation-tools">
           <span role="status">{copyStatus}</span>
@@ -1251,15 +1346,18 @@ export default function Conversation({
       )}
       {findOpen && session && (
         <ConversationFind
+          store={findStore}
           root={transcriptRoot}
           scroll={scroll}
-          query={query}
-          change={setQuery}
           request={findRequest}
-          partial={!!history?.hasEarlier}
+          history={{
+            hasEarlier: !!history?.hasEarlier,
+            busy: !!history?.loading || !!history?.loadingEarlier,
+            first: history?.firstSequence ?? 0,
+          }}
+          loadEarlier={loadMore}
           close={() => {
             setFindOpen(false);
-            setQuery('');
             scroll.current?.focus();
           }}
         />
@@ -1402,7 +1500,7 @@ export default function Conversation({
           if (end && top > lastTop.current) rejoin();
           else if (!end && top < lastTop.current && (follow.current || !away)) leave();
           // Reading on upwards past what is loaded brings the page before it; a failed load waits for the button.
-          if (top < lastTop.current && top < 240 && !loadError) loadMore();
+          if (top < lastTop.current && top < 240 && !loadError) void loadMore();
           lastTop.current = top;
         }}
         onTouchStart={(event) => {
@@ -1420,7 +1518,7 @@ export default function Conversation({
           const down = touch.clientY - start.y;
           if (down > 40 && down > Math.abs(touch.clientX - start.x) * 1.5) {
             leave();
-            loadMore();
+            void loadMore();
           }
         }}
         onPointerDown={(event) => {
@@ -1456,7 +1554,7 @@ export default function Conversation({
             if (fromEnd(box) <= by + 40) rejoin();
           }
           // A loaded page shorter than the window cannot scroll, so the wheel itself asks for more.
-          if (event.deltaY < 0 && scroll.current?.scrollTop === 0 && !loadError) loadMore();
+          if (event.deltaY < 0 && scroll.current?.scrollTop === 0 && !loadError) void loadMore();
         }}
       >
         {!session ? (
@@ -1485,7 +1583,7 @@ export default function Conversation({
                 type="button"
                 className="history-load"
                 disabled={!connected || history.loadingEarlier || history.loading}
-                onClick={loadMore}
+                onClick={() => void loadMore()}
               >
                 <ArrowUpToLine />
                 {history.loadingEarlier
@@ -1538,6 +1636,9 @@ export default function Conversation({
                 />
               ))}
             </LinkPlace.Provider>
+            {pending.length > 0 && (
+              <PendingMessages messages={pending} now={sendNow} takeBack={takeBack} />
+            )}
             {session.activeRun && background && (
               <div className="background-tasks">
                 <div className="run-indicator" role="status">
@@ -1588,30 +1689,15 @@ export default function Conversation({
                 )}
               </div>
             )}
-            {/* A terminal holds the session: what it does is recorded here as each of its turns ends. */}
-            {session.activeRun?.surface === 'terminal' && (
-              <div className="run-indicator terminal-held" role="status">
-                <span
-                  className={`running-dot${session.activeRun.activity === 'working' && connected ? ' breathing' : ''}`}
-                />
-                <span className="terminal-held-state">
-                  {session.activeRun.holder
-                    ? t('session:terminal.held', {
-                        holder: session.activeRun.holder,
-                        state: terminalState(t, session.activeRun.activity),
-                      })
-                    : terminalState(t, session.activeRun.activity)}
-                </span>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={!connected || busy}
-                  onClick={() => setContinuing(true)}
-                >
-                  {t('session:terminal.continue')}
-                </button>
-              </div>
-            )}
+            {terminalControl}
+            {/* A draft can hide the input's placeholder when the terminal needs a decision. */}
+            {!terminalControl &&
+              session.activeRun?.surface === 'terminal' &&
+              session.activeRun.activity === 'waiting' && (
+                <div className="run-indicator" role="status">
+                  {t('session:terminal.waiting')}
+                </div>
+              )}
             {session.activeRun &&
               session.activeRun.surface !== 'terminal' &&
               !background &&
@@ -1661,17 +1747,6 @@ export default function Conversation({
         <Menu label={t('session:textMenu')} {...contextMenu} onClose={() => setContextMenu(null)} />
       )}
       {linkCard && !contextMenu && <LinkCardView card={linkCard} />}
-      {continuing && session?.activeRun?.surface === 'terminal' && (
-        <ContinueDialog
-          holder={session.activeRun.holder}
-          working={session.activeRun.activity !== 'idle'}
-          close={() => setContinuing(false)}
-          confirm={() => {
-            setContinuing(false);
-            continueHere();
-          }}
-        />
-      )}
       {leaving && (
         <LeaveDialog
           url={leaving}
@@ -1679,6 +1754,6 @@ export default function Conversation({
           open={() => void followLink({ kind: 'web', url: leaving }, setCopyStatus)}
         />
       )}
-    </SearchExpanded.Provider>
+    </FindContext.Provider>
   );
 }

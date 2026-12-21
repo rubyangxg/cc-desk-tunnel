@@ -166,7 +166,9 @@ The script installs the newest release and checks it against `SHA256SUMS`; if th
 
 Open Settings → Account and quota, sign in to your Claude account, then add a project folder and start a conversation. Choose normal sign-in (`claude auth login`) or setup token sign-in. The latter can run `claude setup-token` on the server: complete browser authorization and paste back its code to save the generated token automatically and show it once for you to copy. You can also paste a token you already have. Credentials are stored on the server and shared by graphical sessions and `ccdt`. To replace a token, sign out first. Setup tokens may not expose account details, full subscription quotas or an expiry date; a successful model request determines whether the token works. See [authentication details](docs/native-runtime.md#登录方式).
 
-## Security
+- **Normal sign-in**: open the official authorization page and paste back the code it gives you, the same as the official `claude auth login`.
+- **Setup token sign-in**: the service runs the official command to create one and saves it after authorization; you can also paste a token you already have. The token is stored on the service only and shared by the desktop client and `ccdt`. Account details and the full quota are usually not visible this way; see [authentication details](docs/native-runtime.md#登录方式) (in Chinese).
+- **API key**: paste an API key from the Claude Console; it is billed by usage and no plan quota applies. It is stored on the service only, can be kept beside the subscription sign-in above, and is switched to under “In use” without signing out of either; a switch applies to conversations and terminals started afterwards. `ccdt account` shows, adds, switches and removes it too.
 
 **One premise: the server must be a machine you control and trust.** While you are connected, the server can run any command as your Windows user. A compromised server is a compromised PC. Do not deploy on a machine you share with others or do not know the history of.
 
@@ -202,7 +204,10 @@ The full threat model, existing protections and how to report a vulnerability ar
 
 **What does this look like to Anthropic?** An official Claude Code running on your server: signed in through the official flow, started by the official Agent SDK, and connecting to the model service directly from the server. This project does not modify Claude Code, does not handle or rewrite the requests between it and the model service, and does not fake a region, device or client identity. Claude runs commands on your PC the same way it would if you used Claude Code on a server to work on another machine over SSH.
 
-That describes the structure. **It is not a guarantee about your account.** Keep in mind:
+- 📍 **The server's location is where you use Claude**: every request leaves from the server. Choose a server in one of [Anthropic's supported countries and regions](https://www.anthropic.com/supported-countries) with a clean history; an unsupported region or a heavily abused IP address may trip risk controls.
+- 📜 **The terms are yours to check**: how subscription sign-in and the Agent SDK may be used is set out in Anthropic's [legal and compliance notes](https://code.claude.com/docs/en/legal-and-compliance); when unsure, add an API key under “Account and quota” and switch to it, billed by usage.
+- ⏱️ **The 5-hour quota**: community tests ([#136](https://github.com/sun168567/cc-desk-tunnel/issues/136)) found that work run through the Agent SDK counts about twice as much toward the 5-hour quota as in the interactive CLI; the weekly quota is not affected. When it is tight, run long tasks in `ccdt`.
+- 👤 **Single user**: one service serves one person, and an account is for that person only, not to be shared or resold.
 
 - **The server's location is where you are using Claude.** Every request Claude Code makes leaves from the server. Choose a server in one of [Anthropic's supported countries and regions](https://www.anthropic.com/supported-countries) with a clean history. Even if you are in a supported region yourself, a service placed in an unsupported one, or on a heavily abused IP address, may trip risk controls. This project does not, and cannot, change or hide this.
 - **The terms are yours to check.** Anthropic sets out how subscription sign-in and the Agent SDK may be used (see its [legal and compliance notes](https://code.claude.com/docs/en/legal-and-compliance)), including limits on third-party products offering Claude.ai sign-in or using subscription quota on a user's behalf. That something works does not mean your use is permitted; when unsure, use an API key instead (configured in `config/provider.json` in the data directory).
@@ -259,7 +264,8 @@ You need Git, Node.js 24 and npm; on Windows, PowerShell 7.
 ```powershell
 npm ci
 npm run dev               # local simulated service + browser UI, no account needed
-npm test                  # unit tests; also typecheck, test:ui, check
+npm run test:focus         # list focused checks, e.g. npm run test:focus -- input
+npm test                  # all Node tests. Use npm run test:ui for the full UI suite
 npm run package:windows   # builds the Windows installer; preparation in apps/desktop/README.md
 npm run package:macos     # on a Mac, builds a DMG for its CPU in artifacts/macos/
 npm run package:server    # builds the server archive; on the server, run its deploy/install.sh

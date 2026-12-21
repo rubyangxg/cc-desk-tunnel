@@ -42,6 +42,7 @@ import { GithubMark, openProject, project } from './project.tsx';
 import { selfUpdating, updatePolicy } from './client-update-policy.ts';
 import GlobalInstructions from './GlobalInstructions.tsx';
 import IdleCompactionSettings from './IdleCompactionSettings.tsx';
+import DeviceSettings from './DeviceNames.tsx';
 import PluginSettings, { pluginEventName } from './PluginSettings.tsx';
 import SettingsPanel from './SettingsPanel.tsx';
 import { useShared } from './shared.ts';
@@ -134,7 +135,15 @@ const pageHelp: Partial<Record<Section, string>> = {
 const localScope = (t: T, browser: boolean) =>
   t(browser ? 'settings:scope.browser' : 'settings:scope.local');
 // The events that may raise a notification, each with what it is (settings:notify.<kind>).
-const kinds: NotifyKind[] = ['done', 'failed', 'approval', 'question', 'schedule', 'connection'];
+const kinds: NotifyKind[] = [
+  'done',
+  'failed',
+  'approval',
+  'question',
+  'schedule',
+  'connection',
+  'memory',
+];
 
 // The language of this computer's windows, a choice of the computer like the colours. A language is named in
 // itself, as lists of languages do, so that it is found whatever language the window is in.
@@ -1322,7 +1331,14 @@ export default function SettingsPage({
             <BrowserSettings />
           ) : section === 'identity' ? (
             <Page title={sectionName(t, 'identity')} intro={t('settings:scope.everyDevice')}>
+              <SettingsHeading help="background#identity">
+                {t('settings:identity.heading')}
+              </SettingsHeading>
               <IdentitySettings client={client} />
+              <SettingsHeading help="devices#names">
+                {t('settings:devices.heading')}
+              </SettingsHeading>
+              <DeviceSettings client={client} browser={browser} />
             </Page>
           ) : section === 'context' ? (
             <Page title={sectionName(t, 'context')} intro={t('settings:scope.everyDevice')}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { profileKey } from './connections.ts';
 
 // Unsent text is the user's work: it is kept per session and written to disk shortly after every edit,
@@ -28,50 +28,63 @@ function store(drafts: Drafts, profileId: string) {
   else localStorage.setItem(profileKey(storageKey, profileId), JSON.stringify(drafts));
 }
 
-export function useDrafts(profileId = 'default') {
-  const [drafts, setDrafts] = useState<Drafts>({});
-  const latest = useRef(drafts);
-  const loaded = useRef(false);
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const flush = useCallback(() => {
-    if (pending.current === undefined) return;
-    clearTimeout(pending.current);
-    pending.current = undefined;
-    store(latest.current, profileId);
-  }, [profileId]);
-  const change = useCallback(
-    (update: (drafts: Drafts) => Drafts) => {
-      setDrafts((current) => {
-        const next = clean(update(current));
-        latest.current = next;
-        return next;
-      });
-      // Nothing is written before the saved drafts are read, or they would be replaced by a partial set.
-      if (!loaded.current) return;
-      clearTimeout(pending.current);
-      pending.current = setTimeout(flush, delay);
+// Keep drafts for the lifetime of this window. Only the composer subscribes: typing
+// should not redraw a whole conversation, even when all its steps are open.
+function createDrafts(profileId = 'default') {
+  let drafts: Drafts = {};
+  let loaded = false;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const listeners = new Set<() => void>();
+  const get = (id: string) => drafts[id] ?? '';
+  const flush = () => {
+    if (pending === undefined) return;
+    clearTimeout(pending);
+    pending = undefined;
+    store(drafts, profileId);
+  };
+  const changed = () => {
+    if (loaded) {
+      clearTimeout(pending);
+      pending = setTimeout(flush, delay);
+    }
+    for (const listener of listeners) listener();
+  };
+  return {
+    get,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
-    [flush],
-  );
+    set(id: string, text: string | ((current: string) => string)) {
+      const value = typeof text === 'string' ? text : text(get(id));
+      // Keep even a deletion until load finishes, or a saved draft could reappear.
+      if (value || !loaded) drafts[id] = value;
+      else delete drafts[id];
+      changed();
+    },
+    restore(saved: Drafts) {
+      drafts = clean({ ...saved, ...drafts });
+      loaded = true;
+      changed();
+    },
+    flush,
+  };
+}
+export type DraftStore = ReturnType<typeof createDrafts>;
+
+export function useDrafts(profileId = 'default') {
+  const drafts = useMemo(() => createDrafts(profileId), [profileId]);
   useEffect(() => {
+    let current = true;
     void load(profileId).then((saved) => {
-      loaded.current = true;
-      // Text typed while the saved drafts were being read wins over what was saved.
-      change((current) => ({ ...saved, ...current }));
+      if (current) drafts.restore(saved);
     });
-    window.addEventListener('pagehide', flush);
+    window.addEventListener('pagehide', drafts.flush);
     return () => {
-      window.removeEventListener('pagehide', flush);
-      flush();
+      current = false;
+      window.removeEventListener('pagehide', drafts.flush);
+      drafts.flush();
     };
-  }, [change, flush, profileId]);
-  const setDraft = useCallback(
-    (sessionId: string, text: string | ((current: string) => string)) =>
-      change((current) => ({
-        ...current,
-        [sessionId]: typeof text === 'string' ? text : text(current[sessionId] ?? ''),
-      })),
-    [change],
-  );
-  return [drafts, setDraft] as const;
+  }, [drafts, profileId]);
+  return drafts;
 }

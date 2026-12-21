@@ -13,6 +13,23 @@ const FIND_TIMEOUT_MS = 3_000;
 const READY_TIMEOUT_MS = 5_000;
 const FRAME_LOOK_MS = 1_000;
 const dialogOpen = Symbol('dialog open');
+// A field that searches as it is typed into asks after a pause in the typing (300 ms in Element Plus' remote
+// search, a common debounce): so long after typing into one, what it asks is the step's (settle's `linger`).
+const SEARCH_LINGER_MS = 500;
+// Whether the field with the focus searches as it is typed into, by its markup: a combobox or in one, a search
+// field, one with suggestions (list, aria-autocomplete) or a list it opens (aria-expanded). Run in the page.
+/* eslint-disable no-undef */
+export function searching() {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  if (!el || el === document.body) return false;
+  return (
+    el.matches(
+      'input[type=search], input[list], [role=searchbox], [aria-expanded], [aria-autocomplete]:not([aria-autocomplete=none])',
+    ) || !!el.closest('[role=combobox]')
+  );
+}
+/* eslint-enable no-undef */
 const isRef = (target) => typeof target === 'string' && /^e\d+$/.test(target);
 // What `run` lends its code besides the helpers: JavaScript's own, not steps on the page.
 const UNTRACED = new Set([
@@ -313,15 +330,26 @@ const LANDMARKS = {
   dialog: 'dialog[open], [role="dialog"], [role="alertdialog"]',
   table: 'table, [role="table"], [role="grid"]',
 };
+// What the helpers have that is not a helper to call.
+const NOT_CALLED = new Set(['page', 'id', 'state', 'dialog', 'console']);
 // The helpers of another tab, on their way: awaited, they are the helpers; a helper called on them before that
-// (the await forgotten) is called once they are there.
-const soonBox = (promise) =>
+// (the await forgotten) is called once they are there. What is not a helper is not there before they are: read
+// then, it is the await forgotten, kept so that the error it leads to says so (explained).
+const soonBox = (name, promise, out) =>
   new Proxy(promise, {
     get(target, key) {
       if (key === 'then' || key === 'catch' || key === 'finally') return target[key].bind(target);
       if (typeof key !== 'string') return target[key];
+      if (NOT_CALLED.has(key)) {
+        out.unawaited ??= { name, key };
+        return undefined;
+      }
       return (...args) =>
         target.then((box) => {
+          if (!box)
+            throw new Error(
+              `${name}(...).${key}: ${name}() gave null: the page opened no new tab. Await it to have the null: (await ${name}()) ?? <the tab to use instead>.`,
+            );
           if (typeof box[key] !== 'function')
             throw new Error(
               `tab(...).${key} is not there before the tab is: const other = await tab("t2"), then other.${key}`,
@@ -330,6 +358,31 @@ const soonBox = (promise) =>
         });
     },
   });
+// What a helper gives back, on its way. A promise has nothing to read but its own methods: anything else read
+// off it is the await forgotten, kept for the error it leads to (explained).
+const promised = (name, promise, out) =>
+  new Proxy(promise, {
+    get(target, key) {
+      if (typeof key === 'string' && !(key in target)) out.unawaited ??= { name, key };
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+// What a page has and the code of a run does not: it runs in the desktop app, beside the page.
+const PAGE_ONLY =
+  /^(document|window|fetch|localStorage|sessionStorage|navigator|location|history|getComputedStyle|XMLHttpRequest) is not defined$/;
+// An error of the code of a run, with what it most likely came of: a helper's promise read as its value, or
+// the page's own names used outside the page.
+export function explained(error, out) {
+  const page = error?.name === 'ReferenceError' && PAGE_ONLY.exec(error.message);
+  if (page)
+    error.message += ` (${page[1]} is only in the page: use it inside page.evaluate(() => …).)`;
+  else if (error?.name === 'TypeError' && out.unawaited) {
+    const { name, key } = out.unawaited;
+    error.message += ` (${name}(...) was not awaited: it is a promise, and its .${key} was read. Write (await ${name}(...)).${key}.)`;
+  }
+  return error;
+}
 // An element as a list of several matches says it: what it is, its words, and where it is (the region and the
 // heading it is under, whether it is in view), so that the one meant can be told from the others.
 /* eslint-disable no-undef */
@@ -1291,13 +1344,21 @@ export function createToolbox(deps) {
         };
         try {
           await waitForUser();
+          // What the step sets off is waited for after it.
+          const since = session.record.mark();
           const done = Promise.resolve(run(target, ...rest));
           const value = await Promise.race([done, opened]);
           if (value === dialogOpen) {
             done.catch(() => {});
             return undefined;
           }
-          await settle(session, { quick: quiet });
+          // Typed into a field that searches as it is typed into: what it asks a moment later is the step's.
+          const linger =
+            (verb === 'type' || verb === 'fill') &&
+            (await page.evaluate(searching).catch(() => false))
+              ? SEARCH_LINGER_MS
+              : 0;
+          await settle(session, { quick: quiet, since, linger });
           if (!session.tab.view || session.cdp?.detached) await closedWith();
           return value;
         } catch (error) {
@@ -1652,16 +1713,18 @@ export function createToolbox(deps) {
         out.looked = false;
         // Ready to read and work on, as `open` waits; a page whose last picture never arrives is not waited for.
         const from = page.url();
+        const since = session.record.mark();
         const response = await deps.arrive(session, String(url), options);
-        await settle(session);
+        await settle(session, { since });
         const pdf = await page
           .evaluate(() => document.contentType === 'application/pdf')
           .catch(() => false);
         if (pdf) {
           // Another place in the same PDF (#page=4): the viewer reads where to be only as it loads.
           if (from.split('#')[0] === page.url().split('#')[0] && from !== page.url()) {
+            const again = session.record.mark();
             await page.reload().catch(() => {});
-            await settle(session);
+            await settle(session, { since: again });
           }
           // The viewer draws its page a moment after it has loaded: a picture taken at once would be of nothing.
           await sleep(1200);
@@ -1832,21 +1895,27 @@ export function createToolbox(deps) {
         return deps.emulate(session, options);
       },
       // Another tab, with these same helpers on it (`.page` is its Puppeteer page, `.id` its name).
+      // Null where tab() names no tab and the page opened none: `(await tab()) ?? fallback` reads as meant.
       tab: (id) =>
         soonBox(
+          'tab',
           (async () => {
             alive();
             const other = await deps.otherSession(session, id, call);
+            if (!other) return null;
             return other === session ? self : { ...toolbox(other, out, call), id: other.tab.id };
           })(),
+          out,
         ),
       openTab: (url) =>
         soonBox(
+          'openTab',
           (async () => {
             alive();
             const other = await deps.newTab(session, url, call);
             return { ...toolbox(other, out, call), id: other.tab.id };
           })(),
+          out,
         ),
       closeTab: async (id) => {
         alive();
@@ -1863,26 +1932,24 @@ export function createToolbox(deps) {
       },
       dialog: {
         get message() {
-          return session.dialog?.message() ?? null;
+          return session.dialog?.message ?? null;
         },
         get type() {
-          return session.dialog?.type() ?? null;
+          return session.dialog?.type ?? null;
         },
-        async accept(text) {
-          const open = session.dialog;
-          if (!open) throw new Error('dialog.accept(): no dialog is open on the page.');
-          session.dialog = null;
+        async accept(id) {
+          alive();
+          const since = session.record.mark();
+          session.reply(id, true);
           out.looked = false;
-          await open.accept(text);
-          await settle(session);
+          await settle(session, { since });
         },
-        async dismiss() {
-          const open = session.dialog;
-          if (!open) throw new Error('dialog.dismiss(): no dialog is open on the page.');
-          session.dialog = null;
+        async dismiss(id) {
+          alive();
+          const since = session.record.mark();
+          session.reply(id, false);
           out.looked = false;
-          await open.dismiss();
-          await settle(session);
+          await settle(session, { since });
         },
       },
       console: {
@@ -1947,13 +2014,17 @@ export function createToolbox(deps) {
           return value;
         }
         // Awaited here rather than watched: an error keeps, in its stack, the line of the code that called.
-        return (async () => {
-          try {
-            return await value;
-          } finally {
-            end();
-          }
-        })();
+        return promised(
+          name,
+          (async () => {
+            try {
+              return await value;
+            } finally {
+              end();
+            }
+          })(),
+          out,
+        );
       };
     }
     return self;

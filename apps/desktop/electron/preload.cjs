@@ -20,12 +20,16 @@ const filesFor = (profileId = 'default') => ({
   read: (target, file, limit) => invoke('panel:read', target, file, limit, profileId),
   mkdir: (target, directory) => invoke('panel:mkdir', target, directory, profileId),
   rename: (target, from, to) => invoke('panel:rename', target, from, to, profileId),
+  renameLocal: (from, to) => invoke('panel:rename-local', from, to, profileId),
   remove: (target, files) => invoke('panel:remove', target, files, profileId),
   exists: (target, directory, names) => invoke('panel:exists', target, directory, names, profileId),
   transfer: (id, request) => invoke('panel:transfer', id, request, profileId),
   cancel: (id) => invoke('panel:cancel', id, profileId),
   changes: (directory) => invoke('panel:changes', directory),
-  drag: (file) => ipcRenderer.send('panel:drag', file),
+  drag: (files) => ipcRenderer.send('panel:drag', files),
+  toClipboard: (paths, options) => invoke('clipboard:files', paths, options),
+  clipboardMatches: (receipt) => invoke('clipboard:matches', receipt),
+  clipboardFolder: () => invoke('clipboard:folder'),
   onProgress: (callback) => {
     const listener = (_event, id, report, source = 'default') => {
       if (source === profileId) callback(id, report);

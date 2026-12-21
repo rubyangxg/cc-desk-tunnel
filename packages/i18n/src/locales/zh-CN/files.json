@@ -9,11 +9,28 @@
     "many_other": "删除这 {{count}} 项？"
   },
   "preview": "预览",
+  "previewPane": "预览窗格",
   "openEditor": "用编辑器打开",
   "reveal": "在文件夹中显示",
   "download": "下载…",
+  "cut": "剪切",
   "copy": "复制",
   "paste": "粘贴",
+  "move": {
+    "duplicate": "有多项同名的“{{name}}”，请分开操作",
+    "copyInto": "不能复制到原位置或自身的子目录",
+    "kept": "无法直接移动，已按复制处理，原件保留",
+    "expired": "剪贴板已改变，请重新剪切或复制",
+    "exists": "“{{name}}”已在目标文件夹里，没有移动",
+    "into": "不能把文件夹移到它自己里面"
+  },
+  "clip": {
+    "copied": "已复制，可粘贴到其他程序",
+    "fetching": "取到本机以便粘贴：{{name}}",
+    "folderElsewhere": "另一台电脑上的文件夹请先下载",
+    "tooLarge": "超过 {{size}} 的文件请先下载",
+    "failed": "没能放进剪贴板：{{error}}"
+  },
   "copyPath": "复制路径",
   "upload": "上传…",
   "refresh": "刷新",
@@ -77,6 +94,15 @@
   "close": "关闭文件面板",
   "current": "当前位置",
   "up": "上一级",
+  "drives": "此电脑",
+  "pathBox": {
+    "open": "输入路径",
+    "label": "要前往的路径",
+    "hint": "输入完整路径，如 /home/me/project",
+    "hintWindows": "输入完整路径，如 D:\\projects",
+    "whole": "需要从 / 开始的完整路径。",
+    "wholeWindows": "需要带盘符的完整路径，如 D:\\projects；暂不支持网络路径（\\\\服务器\\共享）。"
+  },
   "folders": {
     "work": "会话在服务端的工作目录",
     "records": "Claude 在服务端记下的：记忆、对话记录",
@@ -136,5 +162,17 @@
       "stopped": "已停止",
       "exitCode": "退出码 {{code}}"
     }
+  },
+  "side": {
+    "panels": "面板",
+    "newTab": "新标签页",
+    "running": "{{count}} 个运行中",
+    "address": "输入网址或文件路径",
+    "open": "打开",
+    "recent": "最近",
+    "newPage": "新网页",
+    "noneRunning": "没有运行中的",
+    "file": "文件",
+    "page": "网页"
   }
 }

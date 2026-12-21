@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,20 +14,21 @@ import {
   Globe,
   Hand,
   History,
+  Lock,
+  LockOpen,
   Settings,
   Upload,
-  Maximize2,
-  Minimize2,
   Play,
   Plus,
   RotateCw,
   Search,
+  Shield,
+  ShieldAlert,
   ShieldBan,
   ShieldCheck,
   ShieldOff,
   ShieldQuestion,
   SquareDashedMousePointer,
-  SquareTerminal,
   TriangleAlert,
   X,
   ZoomIn,
@@ -35,17 +36,25 @@ import {
 } from 'lucide-react';
 import Favicon from './BrowserFavicon.tsx';
 import BrowserSitesDialog from './BrowserSites.tsx';
-import { browserCall, hostOf, shownAddress, siteOf, useBrowserState } from './browser.ts';
+import {
+  browserCall,
+  browserFreshStart,
+  hostOf,
+  shownAddress,
+  siteOf,
+  useBrowser,
+  useBrowserState,
+} from './browser.ts';
 import type {
   BrowserAccess,
   BrowserAsk,
+  BrowserCertificate,
   BrowserPick,
   BrowserSites,
   BrowserState,
   BrowserTab,
 } from './browser.ts';
-import HelpLink from './HelpLink.tsx';
-import { useT } from './i18n.ts';
+import { localeOf, useT } from './i18n.ts';
 import type { PanelLayout } from './FilePanel.tsx';
 import { IconButton, Menu, Modal } from './ui.tsx';
 import type { MenuItem, MenuPosition } from './ui.tsx';
@@ -70,10 +79,6 @@ const asksAlways = (prompt: BrowserState['agent']['prompts'][number]) =>
 
 export default function BrowserPanel({
   layout,
-  setPage,
-  close,
-  toFiles,
-  bg,
   onPick,
   suggest,
   opening,
@@ -81,11 +86,6 @@ export default function BrowserPanel({
   openSettings,
 }: {
   layout: PanelLayout;
-  setPage: (page: boolean) => void;
-  close: () => void;
-  // Back to the files in the same panel.
-  toFiles: () => void;
-  bg?: { open: () => void; runningCount: number };
   // An element the user pointed at, for the message being written.
   onPick: (pick: BrowserPick) => void;
   // A prompt to try, put in the message field.
@@ -102,6 +102,7 @@ export default function BrowserPanel({
   const { tabs, agent } = state;
   const tab = tabs.find((item) => item.id === state.active) ?? null;
   const site = tab ? siteOf(tab.url) : null;
+  const insecure = tab?.security && tab.security !== 'secure';
 
   // The page lies over the place kept for it here: a view of the main process, which is told where the place
   // is, in the window's own pixels, whenever it moves.
@@ -139,18 +140,25 @@ export default function BrowserPanel({
   // while one is open, the page gives way to a picture of itself.
   const [frozen, setFrozen] = useState<string | null>(null);
   useEffect(() => {
-    let over = false;
+    let over = '';
     let turn = 0;
     let frame = 0;
     const check = () => {
       frame = 0;
-      const now = !!document.querySelector('.menu, dialog[open], .browser-over');
-      if (now === over) return;
-      over = now;
+      // A page's own dialog stays over the next tab's page when the user turns to it, if that page asks as well:
+      // the picture beneath is taken of that one.
+      const lying = document.querySelector<HTMLElement>('.menu, dialog[open], .browser-over');
+      const sign = lying
+        ? (document.querySelector<HTMLElement>('.browser-page-dialog')?.dataset.tab ?? '-')
+        : '';
+      if (sign === over) return;
+      const turned = !!over && !!sign;
+      over = sign;
       const mine = ++turn;
-      void browserCall<string | null>('freeze', now).then(
+      if (turned) setFrozen(null);
+      void browserCall<string | null>('freeze', !!sign).then(
         (picture) => {
-          if (mine === turn) setFrozen(now ? picture : null);
+          if (mine === turn) setFrozen(sign ? picture : null);
         },
         () => {},
       );
@@ -164,7 +172,7 @@ export default function BrowserPanel({
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['open'],
+      attributeFilter: ['open', 'data-tab'],
     });
     check();
     return () => {
@@ -178,6 +186,11 @@ export default function BrowserPanel({
     null,
   );
   const [dialog, setDialog] = useState<'sites' | 'history' | null>(null);
+  // The certificate of the page in view, shown as the information on a page shows it.
+  const [certificate, setCertificate] = useState<BrowserCertificate | null | undefined>(undefined);
+  // The error page's details, opened as a browser's “Advanced”.
+  const [advanced, setAdvanced] = useState(false);
+  useEffect(() => setAdvanced(false), [tab?.id, tab?.error]);
   useEffect(() => {
     if (!opening) return;
     setDialog(opening);
@@ -311,14 +324,38 @@ export default function BrowserPanel({
     setSites(fresh);
     const current = fresh?.sites.find((item) => item.site === site);
     const chosenAccess = current?.effective ?? access;
+    // How safe the connection is, as a browser says it first of a site; its certificate a click away.
+    const security = tab.security;
+    const showCertificate = () =>
+      void browserCall<BrowserCertificate | null>('certificate', tab.id).then(setCertificate);
     setMenu({
       label: t('browser:access.title'),
       ...place,
       items: [
-        ...(['allow', 'ask', 'block'] as const).map((value) => ({
+        ...(security
+          ? [
+              {
+                label: t(`browser:security.${security}`),
+                icon: security === 'secure' ? <Lock /> : <LockOpen />,
+                danger: security === 'passed' || security === 'refused',
+                run: security === 'plain' ? () => {} : showCertificate,
+              },
+              ...(security === 'passed'
+                ? [
+                    {
+                      label: t('browser:security.warnAgain'),
+                      icon: <ShieldAlert />,
+                      run: () => void browserCall('warnAgain', tab.id),
+                    },
+                  ]
+                : []),
+            ]
+          : []),
+        ...(['allow', 'ask', 'block'] as const).map((value, index) => ({
           label: t(`browser:access.${value}`),
           icon: accessIcon[value],
           checked: chosenAccess === value,
+          separated: !!security && index === 0,
           run: () => setAccess(value),
         })),
         {
@@ -443,109 +480,10 @@ export default function BrowserPanel({
       : t('browser:status.run');
   const active = agent.busy || agent.takeover;
 
-  // The strip of tabs is one stop of the Tab key, on the tab in view. The arrows go from tab to tab as the tabs
-  // stand, the user's and then Claude's, as one row (from the last round to the first), and turn to the tab they
-  // reach; Home and End to the first and the last. Delete closes the tab, and the keyboard goes on with the tab
-  // shown in its place.
-  const strip = useRef<HTMLDivElement>(null);
-  const stop = tabs.some((item) => item.id === state.active) ? state.active : (tabs[0]?.id ?? null);
-  const closing = useRef(false);
-  useEffect(() => {
-    if (!closing.current) return;
-    closing.current = false;
-    strip.current?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus();
-  }, [stop, tabs.length]);
-  const tabKeys = (event: KeyboardEvent<HTMLDivElement>) => {
-    const all = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
-    const at = all.indexOf(event.target as HTMLElement);
-    if (at < 0) return;
-    if (event.key === 'Delete') {
-      event.preventDefault();
-      closing.current = true;
-      void browserCall('close', all[at]!.dataset.tab);
-      return;
-    }
-    const to =
-      event.key === 'ArrowRight'
-        ? (at + 1) % all.length
-        : event.key === 'ArrowLeft'
-          ? (at - 1 + all.length) % all.length
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? all.length - 1
-              : -1;
-    if (to < 0) return;
-    event.preventDefault();
-    all[to]!.focus();
-    void browserCall('select', all[to]!.dataset.tab);
-  };
-
   return (
     <div
       className={`browser-panel layout-${layout} ${tab?.busy && !agent.takeover ? 'by-claude' : ''}`}
     >
-      <header className="file-panel-head browser-head">
-        {/* The user's tabs, where a new one goes, and apart from them Claude's: the two do not take each
-            other's tabs by mistake. */}
-        <div
-          className="browser-tabs"
-          role="group"
-          aria-label={t('browser:tab.list')}
-          ref={strip}
-          onKeyDown={tabKeys}
-        >
-          <TabGroup tabs={tabs.filter((item) => !item.claude)} state={state} stop={stop} />
-          <IconButton
-            className="browser-new-tab"
-            title={`${t('browser:tab.new')} (${key('T')})`}
-            onClick={() => void browserCall('open', '')}
-          >
-            <Plus />
-          </IconButton>
-          {tabs.some((item) => item.claude) && (
-            <>
-              <span className="browser-tab-divider" aria-hidden="true" />
-              <TabGroup
-                tabs={tabs.filter((item) => item.claude)}
-                state={state}
-                stop={stop}
-                claude
-              />
-            </>
-          )}
-        </div>
-        <span className="grow" />
-        <IconButton
-          className="browser-mode-toggle active"
-          title={t('browser:toFiles')}
-          aria-pressed
-          onClick={toFiles}
-        >
-          <Globe />
-        </IconButton>
-        {bg && (
-          <IconButton className="bg-mode-toggle" title={t('files:bg.title')} onClick={bg.open}>
-            <SquareTerminal />
-            {bg.runningCount > 0 && (
-              <span className="panel-count-badge" aria-hidden="true">
-                {bg.runningCount > 9 ? '9+' : bg.runningCount}
-              </span>
-            )}
-          </IconButton>
-        )}
-        <HelpLink article="built-in-browser" title={t('browser:help')} />
-        <IconButton
-          title={layout === 'page' ? t('files:toSide') : t('files:toPage')}
-          onClick={() => setPage(layout !== 'page')}
-        >
-          {layout === 'page' ? <Minimize2 /> : <Maximize2 />}
-        </IconButton>
-        <IconButton title={t('files:close')} onClick={close}>
-          <X />
-        </IconButton>
-      </header>
-
       <div className="browser-toolbar">
         <IconButton
           title={t('browser:nav.back')}
@@ -572,18 +510,34 @@ export default function BrowserPanel({
           {site && access ? (
             <button
               type="button"
-              className={`browser-site-chip access-${state.enabled ? access : 'off'}`}
+              className={`browser-site-chip access-${state.enabled ? access : 'off'}${insecure ? ' insecure' : ''}`}
               title={`${t('browser:access.title')} · ${hostOf(site)}`}
               aria-label={t('browser:access.title')}
               aria-haspopup="menu"
               onClick={(event) => void siteMenu(event.currentTarget)}
             >
-              {state.enabled ? accessIcon[access] : <ShieldOff />}
+              {!state.enabled ? (
+                <ShieldOff />
+              ) : access === 'allow' && insecure ? (
+                <Shield />
+              ) : (
+                accessIcon[access]
+              )}
             </button>
           ) : (
             <span className="browser-site-chip plain" aria-hidden="true">
               <Search />
             </span>
+          )}
+          {/* A browser says so of a page whose connection is not safe, beside its address. */}
+          {typed === null && insecure && (
+            <button
+              type="button"
+              className={`browser-not-secure ${tab.security}`}
+              onClick={(event) => void siteMenu(event.currentTarget)}
+            >
+              {t('browser:security.notSecure')}
+            </button>
           )}
           <input
             ref={address}
@@ -812,6 +766,14 @@ export default function BrowserPanel({
         <div className="browser-stage" ref={stage}>
           {!tab || !tab.url ? (
             <StartPage open={go} suggest={suggest} />
+          ) : tab.error && tab.certificate ? (
+            <CertificateWarning
+              tab={tab}
+              certificate={tab.certificate}
+              advanced={advanced}
+              setAdvanced={setAdvanced}
+              back={() => void browserCall('back', tab.id)}
+            />
           ) : tab.error ? (
             <div className="browser-message">
               <TriangleAlert />
@@ -833,13 +795,16 @@ export default function BrowserPanel({
           ) : (
             frozen && <img className="browser-frozen" src={frozen} alt="" />
           )}
+          {tab?.dialog && (
+            <PageDialog key={tab.id + ':' + tab.dialog.id} tab={tab.id} dialog={tab.dialog} />
+          )}
         </div>
       </div>
 
       <footer className={`browser-status ${agent.takeover ? 'mine' : active ? 'active' : ''}`}>
         {active || claudeElsewhere ? (
           <>
-            {agent.takeover ? <Hand /> : <span className="browser-pulse" aria-hidden="true" />}
+            {agent.takeover ? <Hand /> : <BusyDot />}
             <span className="browser-status-text" role="status">
               {statusText}
             </span>
@@ -889,30 +854,121 @@ export default function BrowserPanel({
         />
       )}
       {dialog === 'history' && <HistoryDialog open={go} onClose={() => setDialog(null)} />}
+      {certificate !== undefined && (
+        <CertificateDialog
+          certificate={certificate}
+          host={tab ? hostOf(tab.url) : ''}
+          onClose={() => setCertificate(undefined)}
+        />
+      )}
+    </div>
+  );
+}
+
+// The dot that says Claude is at work in the browser: still, but for a ring spread from it as Claude starts after a
+// pause (browser.css).
+function BusyDot() {
+  const [fresh] = useState(browserFreshStart);
+  return <span className={`browser-pulse ${fresh ? 'fresh' : ''}`} aria-hidden="true" />;
+}
+// The same where the browser is not in view (the title bar, the files' panel), drawn again by itself as Claude
+// starts and ends each call, not with what is around it.
+export function BrowserBusyDot() {
+  return useBrowser((state) => !!state?.agent.busy) ? <BusyDot /> : null;
+}
+// A page waits for the user's answer to its alert or confirm, said there as well.
+export function BrowserDialogDot() {
+  const t = useT();
+  return useBrowser((state) => !!state?.tabs.some((tab) => tab.dialog)) ? (
+    <span className="browser-dialog-dot" title={t('browser:dialog.waiting')} />
+  ) : null;
+}
+
+// A page's alert or confirm, at the top of the page as a browser shows it. The page runs nothing until it is
+// answered, and meanwhile is drawn as a picture of itself (`frozen`), which this lies over.
+function PageDialog({ tab, dialog }: { tab: string; dialog: NonNullable<BrowserTab['dialog']> }) {
+  const t = useT();
+  const ok = useRef<HTMLButtonElement>(null);
+  // The keyboard comes here, as a browser's dialog takes it: not from what the user is writing elsewhere.
+  useEffect(() => {
+    const at = document.activeElement;
+    const writing =
+      at instanceof HTMLElement &&
+      (at.matches('input, textarea') || at.isContentEditable) &&
+      !at.closest('.browser-panel');
+    if (!writing) ok.current?.focus();
+  }, [tab, dialog.id]);
+  // Answered, the keyboard goes back to the page.
+  const answer = (accept: boolean) => {
+    void browserCall<boolean>('dialog', tab, dialog.id, accept).then((done) => {
+      if (done) void browserCall('focus', tab);
+    });
+  };
+  const from =
+    dialog.site && dialog.site !== 'file://'
+      ? t('browser:dialog.says', { host: hostOf(dialog.site) })
+      : t('browser:dialog.page');
+  return (
+    <div
+      className="browser-page-dialog browser-over"
+      data-tab={tab}
+      role="alertdialog"
+      aria-label={from}
+      onKeyDown={(event) => {
+        if (event.repeat) event.preventDefault();
+        else if (event.key === 'Escape') answer(dialog.type === 'alert');
+      }}
+    >
+      <b>{from}</b>
+      <p>{dialog.message}</p>
+      <div className="dialog-actions">
+        {dialog.type === 'confirm' && (
+          <button type="button" className="button" onClick={() => answer(false)}>
+            {t('common:cancel')}
+          </button>
+        )}
+        <button ref={ok} type="button" className="button primary" onClick={() => answer(true)}>
+          {t('browser:dialog.ok')}
+        </button>
+      </div>
     </div>
   );
 }
 
 // One group of the tab strip, the user's or Claude's (`claude`), each in the order the tabs were opened. A
 // group too long for its room scrolls by itself, so that the other stays in view; the tab in view is kept in view.
-function TabGroup({
+// A group of the browser's tabs in the side panel's strip (SideTabs.tsx). `shown`: the browser is what the panel
+// shows, so that its tab in view is marked; `onSelect` turns the panel to it.
+export function TabGroup({
   tabs,
   state,
   stop,
+  shown,
+  onSelect,
   claude = false,
 }: {
   tabs: BrowserTab[];
   state: BrowserState;
   // The tab the Tab key stops at.
   stop: string | null;
+  shown: boolean;
+  onSelect: () => void;
   claude?: boolean;
 }) {
   const t = useT();
   const strip = useRef<HTMLDivElement>(null);
+  // The tab in view is kept in sight as tabs come and go, and as the panel narrows.
   useEffect(() => {
-    strip.current
-      ?.querySelector('.browser-tab.active')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const group = strip.current;
+    if (!group) return;
+    const reveal = () =>
+      group
+        .querySelector('.browser-tab.active')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    reveal();
+    const resized = new ResizeObserver(reveal);
+    resized.observe(group);
+    return () => resized.disconnect();
   }, [state.active, tabs.length]);
   return (
     <div
@@ -933,9 +989,10 @@ function TabGroup({
         <TabButton
           key={item.id}
           tab={item}
-          active={item.id === state.active}
+          active={shown && item.id === state.active}
           focusable={item.id === stop}
           claude={item.id === state.agent.tab && (state.agent.busy || item.busy)}
+          onSelect={onSelect}
         />
       ))}
     </div>
@@ -947,11 +1004,13 @@ function TabButton({
   active,
   focusable,
   claude,
+  onSelect,
 }: {
   tab: BrowserTab;
   active: boolean;
   focusable: boolean;
   claude: boolean;
+  onSelect: () => void;
 }) {
   const t = useT();
   const title = tab.title || (tab.url ? shownAddress(tab.url) : t('browser:tab.new'));
@@ -963,12 +1022,17 @@ function TabButton({
       aria-selected={active}
       className={`browser-tab ${active ? 'active' : ''} ${claude ? 'claude' : ''}`}
       title={claude ? `${title} · ${t('browser:tab.claude')}` : title}
-      onClick={() => void browserCall('select', tab.id)}
+      onClick={() => {
+        void browserCall('select', tab.id);
+        onSelect();
+      }}
       onAuxClick={(event) => {
         if (event.button === 1) void browserCall('close', tab.id);
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') void browserCall('select', tab.id);
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        void browserCall('select', tab.id);
+        onSelect();
       }}
     >
       {tab.loading ? (
@@ -977,7 +1041,10 @@ function TabButton({
         <Favicon tab={tab} />
       )}
       <span className="browser-tab-title">{title}</span>
-      {claude && <span className="browser-pulse" aria-hidden="true" />}
+      {tab.dialog && !active && (
+        <span className="browser-dialog-dot" title={t('browser:dialog.waiting')} />
+      )}
+      {claude && <BusyDot />}
       <button
         type="button"
         className="browser-tab-close"
@@ -1037,6 +1104,135 @@ function StartPage({
         </div>
       )}
     </div>
+  );
+}
+
+// A page refused for its certificate, as a browser warns of it: what may be wrong, the error's name, and behind
+// “Advanced” the way on past it where a browser gives one, or why there is none.
+function CertificateWarning({
+  tab,
+  certificate,
+  advanced,
+  setAdvanced,
+  back,
+}: {
+  tab: BrowserTab;
+  certificate: NonNullable<BrowserTab['certificate']>;
+  advanced: boolean;
+  setAdvanced: (open: boolean) => void;
+  back: () => void;
+}) {
+  const t = useT();
+  const host = hostOf(tab.error?.url ?? tab.url);
+  const { error, passable, why } = certificate;
+  // As a browser: back to the page before, or where there is none, or the site is to be reached securely only,
+  // loaded again.
+  const leave = tab.canGoBack && why !== 'strict';
+  const kind = /COMMON_NAME/.test(error)
+    ? 'name'
+    : /DATE_INVALID/.test(error)
+      ? 'date'
+      : /AUTHORITY_INVALID/.test(error)
+        ? 'authority'
+        : /REVOKED/.test(error)
+          ? 'revoked'
+          : 'other';
+  return (
+    <div className="browser-message browser-certificate-warning" role="alert">
+      <ShieldAlert />
+      <b>{t('browser:certificate.title')}</b>
+      <small>{t('browser:certificate.risk', { host })}</small>
+      <div className="browser-message-actions">
+        <button
+          type="button"
+          className="button compact"
+          aria-expanded={advanced}
+          onClick={() => setAdvanced(!advanced)}
+        >
+          {t(advanced ? 'browser:certificate.hide' : 'browser:certificate.advanced')}
+        </button>
+        <button
+          type="button"
+          className="button compact primary"
+          onClick={leave ? back : () => void browserCall('reload', tab.id)}
+        >
+          {leave ? t('browser:certificate.back') : t('browser:certificate.reload')}
+        </button>
+      </div>
+      {advanced && (
+        <div className="browser-certificate-advanced">
+          <code>{error.replace(/^net::/, 'NET::')}</code>
+          <small>
+            {why === 'unavailable'
+              ? t('browser:certificate.unavailable')
+              : why === 'strict'
+                ? t('browser:certificate.strict', { host })
+                : t(`browser:certificate.why.${kind}`, { host })}
+          </small>
+          {passable && (
+            <button
+              type="button"
+              className="browser-certificate-proceed"
+              onClick={() => void browserCall('proceed', tab.id)}
+            >
+              {t('browser:certificate.proceed', { host })}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The certificate of the page in view: whose it is, who vouched for it, until when, and its fingerprint.
+function CertificateDialog({
+  certificate,
+  host,
+  onClose,
+}: {
+  certificate: BrowserCertificate | null;
+  host: string;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const day = (at: string) => new Date(at).toLocaleString(localeOf(t));
+  const named = (name: string, organization: string | null) =>
+    organization && organization !== name
+      ? t('browser:certificate.named', { name, organization })
+      : name;
+  return (
+    <Modal title={t('browser:certificate.dialog', { host })} onClose={onClose}>
+      <div className="browser-dialog browser-certificate">
+        {!certificate ? (
+          <p className="muted">{t('browser:certificate.unknown')}</p>
+        ) : (
+          <>
+            <p className={certificate.trusted ? 'muted' : 'error-text'}>
+              {t(certificate.trusted ? 'browser:certificate.valid' : 'browser:certificate.invalid')}
+            </p>
+            <dl>
+              <dt>{t('browser:certificate.subject')}</dt>
+              <dd>{named(certificate.subject, certificate.organization)}</dd>
+              <dt>{t('browser:certificate.issuer')}</dt>
+              <dd>{named(certificate.issuer, certificate.issuerOrganization)}</dd>
+              <dt>{t('browser:certificate.validity')}</dt>
+              <dd>
+                {day(certificate.validFrom)} – {day(certificate.validTo)}
+              </dd>
+              <dt>{t('browser:certificate.fingerprint')}</dt>
+              <dd>
+                {/* In two halves, as a browser shows it, not broken inside a pair. */}
+                <code>
+                  {certificate.fingerprint.slice(0, 47)}
+                  <br />
+                  {certificate.fingerprint.slice(48)}
+                </code>
+              </dd>
+            </dl>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 

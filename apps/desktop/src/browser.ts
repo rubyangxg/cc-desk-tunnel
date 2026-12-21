@@ -13,6 +13,17 @@ export type BrowserTab = {
   canGoForward: boolean;
   error: { code: number; description: string; url: string } | null;
   crashed: boolean;
+  // Refused for a certificate the browser does not trust (`error`, as Chromium names it): whether the user may go on
+  // past it, as a browser lets them (null while that is found out), or why not: `strict`, the site is to be reached
+  // securely only (HSTS); `invalid`, an error no browser lets be gone past.
+  certificate: {
+    error: string;
+    passable: boolean | null;
+    why: 'strict' | 'invalid' | 'unavailable' | null;
+  } | null;
+  // How safe the connection of the page is, as a browser's address bar says: `plain` is not encrypted, `refused` is
+  // warned of for its certificate, `passed` has a certificate not trusted that the user went on past.
+  security: 'secure' | 'plain' | 'refused' | 'passed' | null;
   zoom: number;
   found: { current: number; total: number } | null;
   // Where the link under the pointer goes.
@@ -21,7 +32,21 @@ export type BrowserTab = {
   busy: boolean;
   // Claude has used the tab (opened it, or used it once let): the strip shows it among Claude's.
   claude: boolean;
-  secure: boolean;
+  // The page's alert or confirm waiting for an answer, and the site of the frame that shows it (null for a page
+  // that has none, such as a file's).
+  dialog: { id: number; type: 'alert' | 'confirm'; message: string; site: string | null } | null;
+};
+// The certificate of a page, as the information on a page shows it (electron/browser-host.mjs).
+export type BrowserCertificate = {
+  subject: string;
+  organization: string | null;
+  issuer: string;
+  issuerOrganization: string | null;
+  validFrom: string;
+  validTo: string;
+  fingerprint: string;
+  // The browser trusted it.
+  trusted: boolean;
 };
 export type BrowserDownload = {
   id: string;
@@ -124,7 +149,15 @@ export const browserCall = <T = void>(method: string, ...args: unknown[]) =>
 let current: BrowserState | null = null;
 const listeners = new Set<() => void>();
 let listening = false;
+// Whether Claude's present work in the browser began after a pause (QUIET_MS), as against its next call of the
+// same task: only then do the dots that say it is at work draw the eye (BusyDot), not at each call.
+const QUIET_MS = 20_000;
+let idleSince = 0;
+let freshStart = false;
 const told = (next: BrowserState) => {
+  const was = !!current?.agent.busy;
+  if (was && !next.agent.busy) idleSince = Date.now();
+  if (!was && next.agent.busy) freshStart = Date.now() - idleSince >= QUIET_MS;
   current = next;
   for (const listener of listeners) listener();
 };
@@ -147,6 +180,9 @@ export const useBrowser = <T>(select: (state: BrowserState | null) => T): T =>
   useSyncExternalStore(subscribe, () => select(current));
 // The state as it is now, for what reads it at a moment (a click) rather than drawing it.
 export const browserState = () => current;
+// Told of each change of the state as it comes, for what acts on it rather than draws it.
+export const onBrowserState = subscribe;
+export const browserFreshStart = () => freshStart;
 
 // The calls of a built-in browser among a session's events, and whether each has not ended yet: tools named
 // `mcp__<computer>-browser__<tool>`, as the service names a computer's MCP servers (apps/server/src/mcp.ts). The

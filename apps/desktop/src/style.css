@@ -46,6 +46,7 @@
   --selection-text: light-dark(#17243a, #e8eefb);
   --match: light-dark(#fff0a8, #6b5a1c);
   --match-current: light-dark(#f5b95c, #a8691d);
+  --match-current-line: light-dark(#b45309, #ffc266);
   --match-text: light-dark(#22262e, #ffffff);
   --backdrop: light-dark(#232d3a52, #00000099);
   --radius-xs: 4px;
@@ -1493,6 +1494,38 @@ dialog:has(.release-notes) {
 .project-group > h2:hover {
   background: var(--hover);
 }
+.project-group {
+  position: relative;
+}
+.project-group.dragging > h2 {
+  opacity: 0.45;
+}
+/* A layer of its own, or Chrome's picture of it shows the row behind in the rounded corners. */
+.project-toggle.drag-image {
+  padding: 0 10px;
+  border-radius: var(--radius-s);
+  background: var(--raised);
+  transform: translate(0, 0);
+}
+/* Where a dragged project lands: a line between projects, with a dot at its start. */
+.project-group.drop-before::before,
+.project-group.drop-after::after {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  height: 6px;
+  background:
+    radial-gradient(circle at 3px 3px, var(--accent) 3px, transparent 3.5px),
+    linear-gradient(var(--accent), var(--accent)) 0 2px / 100% 2px no-repeat;
+  content: '';
+  pointer-events: none;
+}
+.project-group.drop-before::before {
+  top: -4px;
+}
+.project-group.drop-after::after {
+  bottom: -4px;
+}
 .project-toggle {
   display: flex;
   flex: 1;
@@ -2030,6 +2063,10 @@ dialog:has(.release-notes) {
   flex-shrink: 0;
   white-space: nowrap;
 }
+/* A group of controls too wide to share the line gives way too: its buttons wrap, so the words keep room. */
+.setting-row > .setting-actions {
+  flex-shrink: 1;
+}
 .setting-row small,
 .settings-list small {
   font-weight: 400;
@@ -2225,24 +2262,174 @@ kbd {
   color: var(--muted);
   font-size: 12px;
 }
+/* The query box holds its toggles, as an editor's does; what was found, and the way back through earlier history,
+   follow it; the arrows and the close button keep to the right. Narrow, the box takes a line of its own. */
 .conversation-find {
+  container-type: inline-size;
+}
+.find-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 8px 16px;
+  gap: 4px 6px;
+  padding: 6px 12px 6px 16px;
   border-bottom: 1px solid var(--line-soft);
   background: var(--side);
 }
-.conversation-find input {
+.find-box {
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  max-width: 460px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 3px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+}
+.find-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.find-box.invalid,
+.find-box.invalid:focus-within {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+.find-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+}
+.find-box input {
   flex: 1;
-  min-width: 90px;
-  width: 90px;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px;
+}
+.find-box input:focus-visible {
+  outline: none;
+}
+.find-toggles {
+  display: inline-flex;
+  gap: 1px;
+}
+.find-toggle.icon-button,
+.find-stop.icon-button {
+  width: 24px;
+  height: 24px;
+  border-radius: calc(var(--radius-s) - 2px);
+}
+.find-toggle svg,
+.find-stop svg {
+  width: 15px;
+  height: 15px;
+}
+.find-toggle[aria-pressed='true'],
+.find-toggle[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.conversation-find .icon-button:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.find-scope.icon-button,
+.find-nav .icon-button {
+  width: 28px;
+  height: 28px;
+}
+.find-scope svg,
+.find-nav svg {
+  width: 16px;
+  height: 16px;
+}
+/* A scope other than the conversation itself is marked, as a filter that is on. */
+.find-scope.changed {
+  color: var(--accent-strong);
+}
+.find-scope.changed::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--side);
+}
+.find-status {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 .find-count {
-  font-size: 11px;
-  color: var(--muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.find-count.none {
+  color: var(--danger-text);
+}
+.find-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.find-note svg {
+  width: 14px;
+  height: 14px;
+}
+.find-note.failed {
+  color: var(--danger-text);
+}
+.find-earlier {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.find-earlier:hover {
+  background: var(--hover);
+}
+.find-earlier svg {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
+.find-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+}
+/* Narrow, the words take a line of their own and what goes with them the next. */
+@container (max-width: 560px) {
+  .find-row {
+    padding-left: 12px;
+  }
+  .find-box {
+    flex-basis: 100%;
+    max-width: none;
+  }
 }
 .conversation.searching .message {
   content-visibility: visible;
@@ -2261,6 +2448,8 @@ kbd {
 ::highlight(conversation-current) {
   background: var(--match-current);
   color: var(--match-text);
+  text-decoration: underline 2px var(--match-current-line);
+  text-underline-offset: 3px;
 }
 .message-time {
   font-size: 11px;
@@ -2524,7 +2713,8 @@ dialog:has(.picture-view) {
   border-radius: var(--radius-s);
   padding: 12px 16px;
 }
-.user .message-content p {
+.user .message-content p,
+.message-content .plain-reply {
   white-space: pre-wrap;
   margin: 0;
 }
@@ -2745,6 +2935,31 @@ details[open] > summary > .fold-chevron {
 }
 .message-delivery.unsettled {
   color: var(--muted);
+}
+/* Sent while Claude works and not taken yet: below the conversation, lighter, as Claude Code greys the ones it queued.
+   Taken, it joins the conversation as any message. */
+.pending-messages {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 4px 0 14px 12%;
+}
+.message.user.pending {
+  margin: 0;
+}
+.message.user.pending .message-content {
+  color: var(--faint);
+}
+/* Its buttons come up with the pointer over the messages, as under any message; the lighter colour and the hint in
+   the input box say meanwhile that they wait. Where there is no pointer they stay in sight. */
+.pending-messages:hover .pending-footer > *,
+.pending-messages:focus-within .pending-footer > * {
+  opacity: 1;
+}
+.pending-footer .message-action:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 /* A question put in while the run went on is a word in passing: a smaller bubble. */
 .message.user.joined .message-content {
@@ -3411,6 +3626,21 @@ details[open] > summary > .fold-chevron {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.queue-panel li.expanded {
+  align-items: flex-start;
+}
+.queue-panel li.expanded .queue-preview {
+  padding-block: calc((var(--queue-row) - 1lh) / 2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.queue-panel li.expanded .queue-grip {
+  align-self: auto;
+  height: var(--queue-row);
+}
+.queue-panel li.expanded > svg {
+  margin-top: calc((var(--queue-row) - 14px) / 2);
+}
 .queue-grip {
   display: inline-flex;
   align-items: center;
@@ -3474,6 +3704,22 @@ details[open] > summary > .fold-chevron {
 }
 .composer-context .chip {
   min-width: 0;
+}
+/* How the session is open: blue in this app, amber in a terminal. */
+.composer-context .surface-chip {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.surface-chip.sdk {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.surface-chip.cli {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+.surface-chip .running-dot {
+  background: var(--ok);
 }
 .composer-context .bg-session-chip {
   gap: 5px;
@@ -4468,6 +4714,95 @@ button.quota-period:hover {
 }
 .sync-dialog .dialog-actions {
   justify-self: stretch;
+}
+/* A project's memory, and the projects that share it (MemoryDialog.tsx). */
+.memory-dialog {
+  gap: 12px;
+}
+.memory-dialog p {
+  margin: 0;
+}
+.memory-remote code {
+  overflow-wrap: anywhere;
+}
+.memory-members {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.memory-members li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+.memory-members li > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.memory-member {
+  display: grid;
+  min-width: 0;
+}
+.memory-member small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.memory-reason {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.memory-full {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--radius-s);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: 13px;
+}
+.memory-prompt {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+}
+.memory-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.memory-link {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.memory-choice {
+  display: grid;
+  gap: 6px;
+}
+.memory-choice select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: inherit;
+}
+.memory-link .dialog-actions {
+  margin-top: 0;
 }
 .usage-tiles {
   display: grid;

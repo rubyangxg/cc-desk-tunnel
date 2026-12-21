@@ -28,6 +28,7 @@ import {
   commandSchema,
   requestIdOf,
   continues,
+  deviceHost,
   deviceIdentitySchema,
   isFragment,
   historyControlSchema,
@@ -45,6 +46,8 @@ import {
   forwardAnswerSchema,
   forwardRequestSchema,
   mcpOfferSchema,
+  reportedRemote,
+  projectRemotesSchema,
   bgOfferSchema,
   bgAnswerSchema,
   bgServiceNameSchema,
@@ -85,6 +88,9 @@ import {
   prepareNativeDirectory,
   quotas,
   readNativeStatus,
+  givenTitle,
+  renamedInCli,
+  terminalTitle,
 } from './claude.ts';
 import type { ClaudeOptions, ClaudeRun, PlanDecision, Unanswered } from './claude.ts';
 import { Countdowns } from './approval-countdown.ts';
@@ -101,6 +107,14 @@ import { phrase, type Words } from '@cc-desk-tunnel/i18n';
 import { HistoryDelivery } from './history-delivery.ts';
 import { IdleCompactions } from './idle-compaction.ts';
 import { readIdentity, writeIdentity } from './identity.ts';
+import {
+  credentialLaunch,
+  credentialState,
+  readCredentials,
+  removeApiKey,
+  saveApiKey,
+  useCredential,
+} from './credentials.ts';
 import { CLI_MEMORY, memoryFree, memoryTotal } from './memory.ts';
 import { NativeInput } from './native-input.ts';
 import { statusLineQuota } from './native-controls.ts';
@@ -140,8 +154,8 @@ import {
   sessionSsh,
   sessionSshPath,
   writeDevices,
-  deviceHosts,
 } from './tunnel.ts';
+import { devicesNamed, named, namedMessage } from './device-names.ts';
 import { ANSWER_MS, forwardSocket, listenForwardRequests, portFree } from './forward-command.ts';
 import type { ForwardOutcome } from './forward-command.ts';
 import { bgSocket, listenBgRequests, quoteShellCommand } from './bg-command.ts';
@@ -380,10 +394,17 @@ export function createProxyServer(options: ServerOptions) {
   });
   const usageReceiver = options.claude ? createUsageReceiver(usage) : undefined;
   const peers = new Set<Peer>();
+  // An API key has no plan quota to read.
   quotas.wanted = () =>
+    readCredentials(store.directory).use !== 'api-key' &&
     [...peers].some(
       (peer) => peer.authenticated && (peer.quotaWanted ?? (!!peer.device || !!peer.browser)),
     );
+  // The quota is the account's: every connection hears each change, and the usage periods follow it.
+  quotas.changed = (quota) => {
+    if (quota.rateLimits?.available) usage.observe(quota.rateLimits);
+    broadcast({ type: 'quota', ...quota });
+  };
   // One run or one terminal per session, each a CLI process of its own in the session's directory. What reads
   // or changes the state the CLI keeps for all of them — a status read or session change (`mutations`), an
   // account change — waits until none is going.
@@ -520,8 +541,20 @@ export function createProxyServer(options: ServerOptions) {
         publish: (state) => broadcast({ type: 'claude.versions', ...state }),
       })
     : undefined;
+  // The options a CLI starts with now: with the credential in use, read anew for each start.
+  const withCredential = (claude: ClaudeOptions): ClaudeOptions => {
+    const launch = credentialLaunch(store.directory);
+    return launch
+      ? {
+          ...claude,
+          environment: { ...claude.environment, ...launch.environment },
+          settings: launch.settings,
+        }
+      : claude;
+  };
   // The options a conversation's CLI starts with: the version chosen for conversations.
-  const chatClaude = () => ({ ...options.claude!, executable: versions!.executable('chat') });
+  const chatClaude = () =>
+    withCredential({ ...options.claude!, executable: versions!.executable('chat') });
   const throttle = new Throttle();
   const web = new WebAccess({
     database: store.database,
@@ -660,7 +693,7 @@ export function createProxyServer(options: ServerOptions) {
   function send(peer: Peer, message: ServerMessage) {
     // History benefits from compression; small live events and control replies do not need it.
     if (peer.socket.readyState === WebSocket.OPEN)
-      peer.socket.send(JSON.stringify(message), {
+      peer.socket.send(JSON.stringify(nameOut(message)), {
         compress: message.type === 'session.snapshot' || message.type === 'session.history.part',
       });
   }
@@ -685,14 +718,66 @@ export function createProxyServer(options: ServerOptions) {
   let projectList = JSON.stringify(store.projects());
   function announceProjects() {
     const projects = store.projects();
-    const text = JSON.stringify(projects);
+    const text = JSON.stringify(
+      namedMessage({ type: 'projects', projects }, (id) => store.deviceNames().get(id)),
+    );
     if (text === projectList) return;
     projectList = text;
     broadcast({ type: 'projects', projects });
   }
+  // What a computer says of the Git remotes of its own projects, checked again here; projects with the same one come to
+  // share their memory (`SessionStore.remote`).
+  function reportRemotes(peer: Peer, remotes: { path: string; remote: string | null }[]) {
+    if (!peer.device) return;
+    let changed = false;
+    for (const { path, remote } of remotes)
+      changed =
+        store.remote(
+          peer.device.id,
+          path,
+          remote === null ? null : (reportedRemote(remote) ?? null),
+        ) || changed;
+    if (changed) announceProjects();
+  }
   function deviceOf(peer: Peer) {
     if (!peer.device) throw new DomainError('device_unknown', phrase('service:device.unknown'));
     return peer.device;
+  }
+  // What goes to a window or ccdt names computers as the service calls them (see device-names.ts).
+  const nameOut = (message: ServerMessage) =>
+    namedMessage(message, (id) => store.deviceNames().get(id));
+  // A connection by the computer it is from, as the service calls it; a browser's by what it said.
+  const peerName = (peer: Peer) => (peer.device ? nameOf(peer.device) : peer.name);
+  // A computer as the service calls it (see device-names.ts), and as Claude is told of it: with the name it gives
+  // itself beside one the user gave it.
+  const nameOf = (device: Pick<Device, 'id' | 'name'>) =>
+    named(device as Device, store.deviceNames().get(device.id)).name;
+  function spokenOf(device: Pick<Device, 'id' | 'name'> | undefined) {
+    if (!device) return undefined;
+    const { name, hostname } = named(device as Device, store.deviceNames().get(device.id));
+    return hostname ? `${name}, host name ${hostname}` : name;
+  }
+  // The computer online that a word names: its host name, the name the user gave it or its own (see `devicesNamed`).
+  function seatNamed(word: string) {
+    const ids = devicesNamed(store.deviceNames(), word).filter((id) => seats.has(id));
+    return ids.length === 1 ? ids[0] : undefined;
+  }
+  // The computers the service knows of: those connected, and those of the sessions and projects it keeps.
+  function knownDevices() {
+    const known = new Map<string, Device>();
+    for (const seat of seats.values()) known.set(seat.device, seat.place);
+    for (const { device } of [...store.list(), ...store.projects()])
+      if (device && device.id !== serverDevice.id && !known.has(device.id))
+        known.set(device.id, device);
+    return [...known.values()];
+  }
+  // What the service calls a computer changed: every window is told again of what names it, and sessions of the
+  // computers online.
+  function renamedDevice(deviceId: string) {
+    projectList = '';
+    announceProjects();
+    for (const session of store.list()) if (session.device?.id === deviceId) updated(session.id);
+    announce();
   }
   // A session's commands run on the computer its project directory is on, whichever of the user's computers
   // asks; that computer has to be connected and its execution channel ready. One from before computers were
@@ -716,12 +801,12 @@ export function createProxyServer(options: ServerOptions) {
     } else if (!seat?.peers.size)
       throw new DomainError(
         'device_offline',
-        phrase('service:device.otherOffline', { name: place.name }),
+        phrase('service:device.otherOffline', { name: nameOf(place) }),
       );
     else if (execution && options.claude && !seat.door?.ready)
       throw new DomainError(
         'execution_offline',
-        phrase('service:device.otherNotReady', { name: place.name }),
+        phrase('service:device.otherNotReady', { name: nameOf(place) }),
       );
     return place.id;
   }
@@ -750,9 +835,11 @@ export function createProxyServer(options: ServerOptions) {
                 ccName: ccMcpServerName(deviceKey, entry.name),
               }))
             : [];
+          const entry = store.deviceNames().get(device.id);
           return [
             {
-              ...device,
+              ...named(device, entry),
+              ...(entry?.host ? { host: entry.host } : {}),
               ready: !options.tunnel || !!seat.door?.ready,
               shells,
               ...(shell ? { shell } : {}),
@@ -770,11 +857,15 @@ export function createProxyServer(options: ServerOptions) {
       store.directory,
       [...seats.values()].flatMap((seat) => {
         const device = [...seat.peers].findLast((peer) => peer.device)?.device;
-        return device && seat.door
+        const entry = device && store.deviceNames().get(device.id);
+        const called = device && named(device, entry);
+        return device && called && seat.door
           ? [
               {
                 id: device.id,
-                name: device.name,
+                name: called.name,
+                ...(called.hostname ? { hostname: called.hostname } : {}),
+                host: entry?.host ?? deviceHost(device),
                 platform: platformOf(device),
                 ready: seat.door.ready,
                 door: seat.door,
@@ -806,7 +897,7 @@ export function createProxyServer(options: ServerOptions) {
   }
   // A connection as the one showing a terminal it took or ended is told of it.
   const actor = (peer: Peer): TerminalActor => ({
-    name: peer.name,
+    name: peerName(peer),
     ...(peer.browser ? { browser: true } : {}),
   });
   function track(task: Promise<unknown>, group = tasks) {
@@ -1195,18 +1286,20 @@ export function createProxyServer(options: ServerOptions) {
   // Each session's last turn sets when it is compacted while idle, as after the service starts or the setting changes.
   function armCompactions() {
     if (!compactions.settings.enabled) return;
-    for (const session of store.list()) if (!session.activeRun) armCompaction(session.id);
+    for (const session of store.list())
+      if (!session.activeRun || terminals.has(session.id)) armCompaction(session.id);
   }
   function armCompaction(sessionId: string) {
     const turn = store.lastCachedTurn(sessionId);
-    if (turn) compactions.arm(sessionId, turn.endedAt, turn.metrics);
+    if (turn)
+      compactions.arm(sessionId, turn.endedAt, turn.metrics, Date.now(), terminals.has(sessionId));
   }
   // Compacts an idle session before its prompt cache lapses, as the compact button does; see idle-compaction.ts. It
   // runs here whether or not a window or the session's computer is there. A session that runs is left alone; one a
   // terminal holds is compacted there (`compactTerminal`), and when the terminal ends first, its last turn is looked
   // at again. An account known to be out of quota would only refuse it, leaving the session a /compact and an error:
   // it is not sent, and the cache lapses as it would have.
-  function compactIdle(sessionId: string) {
+  function compactIdle(sessionId: string, stillDue: () => boolean) {
     if (closing || !options.claude) return;
     const terminal = terminals.get(sessionId);
     if (terminal) {
@@ -1223,7 +1316,7 @@ export function createProxyServer(options: ServerOptions) {
       } catch {
         return;
       }
-      return compactTerminal(terminal);
+      return compactTerminal(terminal, stillDue);
     }
     try {
       const { session } = store.get(sessionId);
@@ -1274,14 +1367,22 @@ export function createProxyServer(options: ServerOptions) {
   // as /compact, as the user would. Not yet (false) while the CLI works, waits, or its prompt is not free (see
   // `atPrompt`). A session compacted since its last turn, smaller than the setting by what the CLI shows now, or one
   // the CLI left for another native session, is not.
-  async function compactTerminal(terminal: Terminal) {
+  async function compactTerminal(terminal: Terminal, stillDue: () => boolean) {
     const { continued } = terminal;
     const turn = store.lastCachedTurn(terminal.sessionId);
-    if (!terminal.process || continued.elsewhere || !turn) return;
+    if (continued.elsewhere || !turn) return;
+    if (!terminal.process) return false;
     const tokens = terminalContext(terminal)?.usedTokens;
     if (tokens !== undefined && tokens < compactions.settings.minTokens) return;
     if (continued.activity !== 'idle' || !(await terminal.process.atPrompt())) return false;
-    if (closing || terminals.get(terminal.sessionId) !== terminal) return;
+    if (
+      !stillDue() ||
+      closing ||
+      terminals.get(terminal.sessionId) !== terminal ||
+      continued.elsewhere
+    )
+      return;
+    if (continued.activity !== 'idle') return false;
     record(
       terminal.sessionId,
       terminal.id,
@@ -1329,11 +1430,7 @@ export function createProxyServer(options: ServerOptions) {
     }
     record(run.sessionId, run.id, payload, { untold: run.unasked });
     if (payload.type === 'native.session') store.handoffSubmitted(run.sessionId);
-    if (payload.type === 'native.title' && store.get(run.sessionId).session.autoTitle)
-      broadcast({
-        type: 'session.updated',
-        session: store.renameNative(run.sessionId, payload.title),
-      });
+    if (payload.type === 'native.title') retitled(run.sessionId, payload.title);
     if (payload.type === 'native.compact') store.compacted(run.sessionId);
     if (payload.type === 'native.mode')
       broadcast({
@@ -1341,6 +1438,11 @@ export function createProxyServer(options: ServerOptions) {
         session: store.adoptMode(run.sessionId, payload.permissionMode),
       });
     if (payload.type === 'run.status' || payload.type === 'native.goal') updated(run.sessionId);
+  }
+  // The session takes the title its CLI gives it only while its title is automatic: a rename of the user's stays.
+  function retitled(sessionId: string, title: string) {
+    if (!store.get(sessionId).session.autoTitle) return;
+    broadcast({ type: 'session.updated', session: store.renameNative(sessionId, title) });
   }
   // The CLI reports its model requests a moment after the turn ends. Wait for as many as the turn made, then
   // record what they add up to; whatever has not come by then is left out and the figures are marked partial.
@@ -1401,6 +1503,8 @@ export function createProxyServer(options: ServerOptions) {
     if (status !== 'completed' || run.cancelReason)
       pauseQueue(run.sessionId, '任务已停止或失败，请确认后继续队列。');
     else queueMicrotask(() => drainQueue(run.sessionId));
+    // What Claude remembered may have filled the index of a memory projects share (`Project.memory.overfull`).
+    announceProjects();
   }
   // A native run ends through its own adapter, which reports what is known about in-flight tools first.
   function cancel(run: Run, reason: Words) {
@@ -1409,6 +1513,32 @@ export function createProxyServer(options: ServerOptions) {
       return;
     }
     run.cancelReason = reason;
+    end(run);
+  }
+  // The user's stop, as the CLI's Esc: the turn under way stops, and what was sent meanwhile goes on (see
+  // `controls.interrupt`). A run that only waits on its background tasks has no turn to stop, and ends with them;
+  // so does one whose CLI does not take the request.
+  function stopTurn(run: Run, reason: Words) {
+    // Pending input may continue in the CLI and finish successfully. The ordinary queue
+    // must still wait for an explicit resume, just as when stopping without pending input.
+    pauseQueue(run.sessionId, textOf(phrase('service:queue.pausedAfterStop')));
+    const interrupt = run.controls.interrupt;
+    if (
+      !options.claude ||
+      !interrupt ||
+      store.get(run.sessionId).session.activeRun?.waiting === 'background'
+    ) {
+      cancel(run, reason);
+      return;
+    }
+    run.cancelReason = reason;
+    for (const decide of run.approvals.values()) decide(false);
+    run.approvals.clear();
+    void interrupt().catch(() => {
+      if (runs.get(run.sessionId) === run) end(run);
+    });
+  }
+  function end(run: Run) {
     run.input?.close();
     run.controller.abort();
     for (const decide of run.approvals.values()) decide(false);
@@ -1480,7 +1610,10 @@ export function createProxyServer(options: ServerOptions) {
         const { session } = store.get(run.sessionId);
         const hadGoal = session.goal?.status === 'active';
         const accountId = session.accountId ?? 'default';
-        const claude = pool!.options(accountId);
+        const claude =
+          accountId === 'default'
+            ? withCredential(pool!.options(accountId))
+            : pool!.options(accountId);
         run.nativeId = session.nativeSessionId ?? session.id;
         const door = seats.get(run.device)?.door?.ssh;
         const own = run.device !== serverDevice.id;
@@ -1493,6 +1626,7 @@ export function createProxyServer(options: ServerOptions) {
                 bin: join(sessionSshPath(store.directory, run.sessionId), 'bin'),
               };
         const said = store.promptValues(run.sessionId);
+        const memory = store.memoryOf(session);
         const mcp = own ? sessionMcpInjection(run.device, session.id, said.projectPath) : undefined;
         if (!mcp) mcpFailureNotified.delete(run.sessionId);
         const onMcpFailed = (failed: string[]) => {
@@ -1510,6 +1644,7 @@ export function createProxyServer(options: ServerOptions) {
           stopAtQuota: () => pool!.settings.enabled || resumesAfterQuota(run),
           nativeRoot: session.nativeRoot ?? session.id,
           projectPath: said.projectPath,
+          ...(memory ? { memory } : {}),
           ...(own ? { execution: said.execution } : {}),
           ...(mcp
             ? {
@@ -1519,7 +1654,7 @@ export function createProxyServer(options: ServerOptions) {
                   ? {
                       mcpPrompt: {
                         deviceKey: mcp.deviceKey,
-                        deviceName: seats.get(run.device)?.place.name ?? session.device?.name,
+                        deviceName: spokenOf(seats.get(run.device)?.place ?? session.device),
                       },
                     }
                   : {}),
@@ -1553,6 +1688,7 @@ export function createProxyServer(options: ServerOptions) {
           },
           dataDir: store.directory,
           resume: store.hasNativeContext(run.sessionId),
+          title: givenTitle(session),
           signal: run.controller.signal,
           ssh,
           emit: (event) => {
@@ -1795,6 +1931,7 @@ export function createProxyServer(options: ServerOptions) {
       notice:
         notice ??
         (savedTokenMalformed() ? phrase('service:account.savedTokenMalformed') : undefined),
+      ...credentialState(store.directory),
     };
     if (pool)
       pool.update('default', {
@@ -1827,6 +1964,30 @@ export function createProxyServer(options: ServerOptions) {
     }
     if (command.type === 'account.cancel') {
       login?.process.cancel();
+      return;
+    }
+    // Which credential is used is read as each CLI starts, so these do not wait for runs and terminals to end: those
+    // going on keep the credential they started with.
+    if (
+      command.type === 'account.apiKey' ||
+      command.type === 'account.apiKey.remove' ||
+      command.type === 'account.use'
+    ) {
+      const before = readCredentials(store.directory).use;
+      try {
+        if (command.type === 'account.apiKey') saveApiKey(store.directory, command.key);
+        else if (command.type === 'account.apiKey.remove') removeApiKey(store.directory);
+        else useCredential(store.directory, command.use);
+      } catch (error) {
+        if (error instanceof DomainError) throw error;
+        throw new DomainError(
+          'credential_save_failed',
+          phrase('service:account.apiKeySaveFailed', { detail: wordsOf(error) }),
+        );
+      }
+      // The quota is the subscription's; an API key has none.
+      if (readCredentials(store.directory).use !== before) quotas.clear();
+      await publishAccount();
       return;
     }
     if (
@@ -1928,6 +2089,8 @@ export function createProxyServer(options: ServerOptions) {
   async function readStatus(peer: Peer, command: CommandOf<'session.status'>) {
     if (!options.claude)
       throw new DomainError('native_unavailable', phrase('service:simulation.noAccountState'));
+    // An API key has no plan quota to read.
+    const quota = command.quota && readCredentials(store.directory).use !== 'api-key';
     // During a run its own CLI answers, so quota can be reread without waiting for the turn to end.
     const active =
       runs.get(command.sessionId) ??
@@ -1938,7 +2101,7 @@ export function createProxyServer(options: ServerOptions) {
             (store.get(command.sessionId).session.accountId ?? 'default'),
       );
     if (active?.controls.refresh && !mutations.size) {
-      await active.controls.refresh(command.quota);
+      await active.controls.refresh(quota);
       return;
     }
     // A terminal's session is read by a CLI of its own that does not take it up (its figures stay as they were).
@@ -1957,7 +2120,7 @@ export function createProxyServer(options: ServerOptions) {
         nativeRoot(command.sessionId),
         store.get(command.sessionId).session.nativeSessionId ?? command.sessionId,
         controller.signal,
-        { asked: command.quota, previous: store.lastMetrics(command.sessionId)?.usage, resume },
+        { asked: quota, previous: store.lastMetrics(command.sessionId)?.usage, resume },
       );
       for (const read of events) {
         const payload: EventPayload =
@@ -2006,8 +2169,6 @@ export function createProxyServer(options: ServerOptions) {
     if (command.terminalId && running?.id !== command.terminalId)
       throw new DomainError('terminal_inactive', phrase('service:terminal.ended'));
     if (running?.process) return attachTerminal(peer, running, command);
-    // The terminal's own CLI takes care of the session while it is held.
-    compactions.cancel(command.sessionId);
     if (terminals.has(command.sessionId) || runs.has(command.sessionId) || mutations.size)
       throw new DomainError('native_busy', phrase('service:terminal.busy'));
     const device = target(peer, session);
@@ -2063,14 +2224,21 @@ export function createProxyServer(options: ServerOptions) {
         activity: 'idle',
         at: new Date().toISOString(),
         connectionId: peer.id,
-        holder: peer.name,
+        holder: peerName(peer),
       },
     };
+    // Opening a terminal need not produce a new turn. Keep the previous cache deadline, allowing
+    // the CLI its own chance first. A rejected open must not cancel the window's timer.
     terminals.set(current.sessionId, current);
     try {
+      if (compactions.settings.enabled) armCompaction(current.sessionId);
       const { NativeTerminal, terminalArguments, terminalEnvironment } =
         await import('./native-terminal.ts');
-      const claude = pool!.options(session.accountId ?? 'default');
+      const accountId = session.accountId ?? 'default';
+      const claude =
+        accountId === 'default'
+          ? withCredential(pool!.options(accountId))
+          : pool!.options(accountId);
       const cwd = prepareNativeDirectory(claude, store.directory, nativeRoot(session.id));
       const resume = !!(await nativeStore(claude, 'info', current.nativeId, { dir: cwd }));
       const messages = await nativeStore(claude, 'messages', current.nativeId, {
@@ -2087,6 +2255,7 @@ export function createProxyServer(options: ServerOptions) {
         device !== serverDevice.id
           ? store.execution(session.device?.id, platformOf(session.device))
           : undefined;
+      const memory = store.memoryOf(session);
       terminalSettings(
         current.continued.settingsPath,
         current.continued.hooksPath,
@@ -2096,6 +2265,9 @@ export function createProxyServer(options: ServerOptions) {
         compactions.settings,
         autoModeRules(session.projectPath, execution, cwd),
         execution ? session.projectPath : undefined,
+        options.claude.help,
+        memory?.directory,
+        claude.settings,
       );
       const mcp = sessionMcpInjection(device, session.id, session.projectPath);
       if (mcp) {
@@ -2120,12 +2292,13 @@ export function createProxyServer(options: ServerOptions) {
                 mcpPrompt: mcp?.deviceKey
                   ? {
                       deviceKey: mcp.deviceKey,
-                      deviceName: seats.get(device)?.place.name ?? session.device?.name,
+                      deviceName: spokenOf(seats.get(device)?.place ?? session.device),
                     }
                   : undefined,
               }
             : {}),
           ...(execution ? { execution } : {}),
+          ...(memory?.shared ? { memoryShared: true } : {}),
         }),
         {
           cwd: prepareNativeDirectory(claude, store.directory, nativeRoot(session.id)),
@@ -2203,6 +2376,7 @@ export function createProxyServer(options: ServerOptions) {
           if (compactions.settings.enabled) armCompaction(current.sessionId);
           // What was queued meanwhile waits for the user, who may have ended the terminal to stop.
           pauseQueue(current.sessionId, '终端已结束，请确认后继续队列。');
+          announceProjects();
         },
       );
       record(
@@ -2214,7 +2388,7 @@ export function createProxyServer(options: ServerOptions) {
           surface: 'terminal',
           activity: current.continued.activity,
           connectionId: peer.id,
-          holder: peer.name,
+          holder: peerName(peer),
         },
         { quiet: true },
       );
@@ -2235,6 +2409,7 @@ export function createProxyServer(options: ServerOptions) {
       }
       if (terminals.get(current.sessionId) === current) {
         terminals.delete(current.sessionId);
+        if (compactions.settings.enabled) armCompaction(current.sessionId);
         drainQueue(current.sessionId);
       }
       throw new DomainError('terminal_failed', phrase('service:terminal.startFailed'));
@@ -2260,7 +2435,7 @@ export function createProxyServer(options: ServerOptions) {
     clearTimeout(terminal.idle);
     if (continued.connectionId !== peer.id) {
       continued.connectionId = peer.id;
-      continued.holder = peer.name;
+      continued.holder = peerName(peer);
       record(
         sessionId,
         terminalId,
@@ -2270,7 +2445,7 @@ export function createProxyServer(options: ServerOptions) {
           surface: 'terminal',
           activity: continued.activity,
           connectionId: peer.id,
-          holder: peer.name,
+          holder: peerName(peer),
         },
         { quiet: true },
       );
@@ -2321,6 +2496,7 @@ export function createProxyServer(options: ServerOptions) {
           if (!ended) await turnWritten(terminal);
           await settleTerminal(terminal);
           terminalTurnEnded(terminal);
+          await titleTerminal(terminal);
         }
         if (ended) return;
         const steps = activitySteps(continued.activity, said);
@@ -2366,6 +2542,8 @@ export function createProxyServer(options: ServerOptions) {
         continued.follow.take();
         // The CLI writes the end of a turn a moment after it says the turn is over.
         if (continued.activity === 'idle') terminalTurnEnded(terminal);
+        // A title written just now (the CLI's own, a /rename) is the session's at once.
+        if (continued.follow.reader?.named()) return titleTerminal(terminal);
       })
       .catch(() => {});
   }
@@ -2469,6 +2647,29 @@ export function createProxyServer(options: ServerOptions) {
       context,
       usage: store.lastMetrics(terminal.sessionId)?.usage ?? null,
     });
+  }
+  // The title the terminal's CLI gives the session, read from its record as a turn ends, as a chat run's is as the run
+  // ends (see `terminalTitle`). Without it a session used only in a terminal keeps its placeholder title.
+  async function titleTerminal(terminal: Terminal) {
+    const { sessionId } = terminal;
+    const { session } = store.get(sessionId);
+    const info = await nativeStore(
+      pool!.options(session.accountId ?? 'default'),
+      'info',
+      terminal.nativeId,
+      { dir: nativeDirectory(store.directory, nativeRoot(sessionId)) },
+    ).catch(() => undefined);
+    // A name given with /rename in the terminal is the user's, as one given in a window is.
+    const renamed = renamedInCli(session, info);
+    const title = renamed ?? terminalTitle(session, info);
+    if (!title) return;
+    record(sessionId, terminal.id, title);
+    if (renamed)
+      broadcast({
+        type: 'session.updated',
+        session: store.renameNative(sessionId, title.title, true),
+      });
+    else retitled(sessionId, title.title);
   }
   // A turn the user interrupts runs no hook and leaves nothing in the CLI's record (CLI 2.1.293). A key that
   // interrupts it, typed while the CLI works, with no hook after it in a while, is taken for the end of the turn:
@@ -2769,7 +2970,7 @@ export function createProxyServer(options: ServerOptions) {
       goalIntent(active, text);
       active.input.submit(
         command.requestId,
-        store.notice(command.sessionId, serverDevice.id) + text,
+        store.nativePrompt(command.sessionId, serverDevice.id, text),
       );
       // A message sent while Claude waits on its question is the user's answer in the chat instead.
       for (const approvalId of [...active.questions])
@@ -2842,7 +3043,7 @@ export function createProxyServer(options: ServerOptions) {
       command.requestId,
       session.accountHandoff
         ? poolHandoff(store.history(session.id, randomUUID(), 0).events)
-        : store.notice(command.sessionId, serverDevice.id) + text,
+        : store.nativePrompt(command.sessionId, serverDevice.id, text),
     );
     track(
       options.claude
@@ -2972,13 +3173,17 @@ export function createProxyServer(options: ServerOptions) {
     }
     if (command.type === 'run.cancel') {
       const goal = store.get(run.sessionId).session.goal;
-      if (goal?.status === 'active')
+      const reason = phrase(options.claude ? 'service:stopped.userNative' : 'service:stopped.user');
+      if (goal?.status === 'active') {
         emit(run, {
           type: 'native.goal',
           goal: { ...goal, status: 'paused', updatedAt: new Date().toISOString() },
         });
-      pauseQueue(run.sessionId, textOf(phrase('service:queue.pausedAfterStop')));
-      cancel(run, phrase(options.claude ? 'service:stopped.userNative' : 'service:stopped.user'));
+        pauseQueue(run.sessionId, textOf(phrase('service:queue.pausedAfterStop')));
+        cancel(run, reason);
+      } else {
+        stopTurn(run, reason);
+      }
       return;
     }
     if (options.claude) {
@@ -3107,6 +3312,9 @@ export function createProxyServer(options: ServerOptions) {
       case 'account.code':
       case 'account.cancel':
       case 'account.logout':
+      case 'account.apiKey':
+      case 'account.apiKey.remove':
+      case 'account.use':
         await account(peer, command);
         return undefined;
       case 'settings.get':
@@ -3393,10 +3601,40 @@ export function createProxyServer(options: ServerOptions) {
         store.unregister(command.deviceId ?? deviceOf(peer).id, command.path);
         announceProjects();
         return undefined;
+      case 'project.order':
+        store.orderProjects(command.deviceId ?? deviceOf(peer).id, command.paths);
+        announceProjects();
+        return undefined;
       case 'project.rename':
         store.renameProject(command.deviceId ?? deviceOf(peer).id, command.path, command.name);
         announceProjects();
         return undefined;
+      case 'device.rename': {
+        if (command.deviceId === serverDevice.id)
+          throw new DomainError('server_device', phrase('service:device.serverName'));
+        const known = knownDevices();
+        const device = known.find((item) => item.id === command.deviceId);
+        if (!device) throw new DomainError('not_found', phrase('service:device.notKnown'));
+        store.renameDevice(device, command.name, known);
+        renamedDevice(device.id);
+        return undefined;
+      }
+      // The memory a run or a terminal starts with changes from its next start.
+      case 'project.memory.link':
+        store.linkMemory(command.deviceId ?? deviceOf(peer).id, command.path, command.to);
+        announceProjects();
+        return undefined;
+      case 'project.memory.unlink':
+        store.unlinkMemory(command.deviceId ?? deviceOf(peer).id, command.path);
+        announceProjects();
+        return undefined;
+      case 'session.memory':
+        broadcast({
+          type: 'session.updated',
+          session: store.sessionMemory(command.sessionId, command.project),
+        });
+        announceProjects();
+        return command.sessionId;
       case 'session.create': {
         const device = destination(peer, command);
         const session = store.create(
@@ -3538,13 +3776,13 @@ export function createProxyServer(options: ServerOptions) {
             });
         }
         peer.history ??= new HistoryDelivery((message) => send(peer, message));
-        await peer.history.deliver(command.requestId, command.sessionId, messages);
+        await peer.history.deliver(command.requestId, command.sessionId, messages.map(nameOut));
         return command.sessionId;
       }
       case 'session.history':
         peer.history ??= new HistoryDelivery((message) => send(peer, message));
         await peer.history.deliver(command.requestId, command.sessionId, [
-          {
+          nameOut({
             type: 'session.snapshot',
             ...store.history(
               command.sessionId,
@@ -3553,7 +3791,7 @@ export function createProxyServer(options: ServerOptions) {
               command.beforeSequence,
               command.afterSequence,
             ),
-          },
+          }),
         ]);
         return command.sessionId;
       case 'run.cancel':
@@ -3717,6 +3955,12 @@ export function createProxyServer(options: ServerOptions) {
       case 'run.continue':
         submit(peer, command, session);
         break;
+      case 'message.withdraw': {
+        const input = runs.get(command.sessionId)?.input;
+        if (!(await input?.withdraw(command.messageId)))
+          throw new DomainError('message_taken', phrase('service:run.messageTaken'));
+        break;
+      }
     }
     return command.sessionId;
   }
@@ -4137,19 +4381,19 @@ export function createProxyServer(options: ServerOptions) {
       title = stored.title;
       if (stored.device && stored.device.id !== serverDevice.id) {
         ownDeviceId = stored.device.id;
-        ownDeviceName = stored.device.name;
+        ownDeviceName = nameOf(stored.device);
         ownProjectPath = stored.projectPath;
       }
     } catch {}
 
-    const names = deviceHosts([...seats.values()].map((seat) => seat.place));
+    const hostOf = (id: string) => store.deviceNames().get(id)?.host ?? 'device';
     if (raw.action === 'list' && !raw.on) {
       return {
         outcome: 'listed',
         filtered: false,
         devices: [...seats.values()].map((seat) => ({
-          host: names.get(seat.device) ?? 'device',
-          deviceName: seat.place.name,
+          host: hostOf(seat.device),
+          deviceName: nameOf(seat.place),
           ready: !!seat.door?.ready,
           services: seatBg(seat),
         })),
@@ -4162,7 +4406,7 @@ export function createProxyServer(options: ServerOptions) {
 
     let deviceId = ownDeviceId;
     if (bare !== 'device') {
-      const found = [...names].find(([, hostName]) => hostName === bare)?.[0];
+      const found = seatNamed(bare);
       if (!found) return { outcome: 'unknown', host: raw.on };
       deviceId = found;
     } else if (!ownDeviceId) {
@@ -4170,9 +4414,9 @@ export function createProxyServer(options: ServerOptions) {
     }
 
     const seat = seats.get(deviceId!);
-    const hostName = seat ? (names.get(seat.device) ?? bare) : bare;
+    const hostName = seat ? hostOf(seat.device) : bare;
     const computer = seat
-      ? `${hostName} "${seat.place.name}"`
+      ? `${hostName} "${nameOf(seat.place)}"`
       : ownDeviceName
         ? `"${ownDeviceName}"`
         : (raw.on ?? 'device');
@@ -4186,7 +4430,7 @@ export function createProxyServer(options: ServerOptions) {
         devices: [
           {
             host: hostName,
-            deviceName: seat.place.name,
+            deviceName: nameOf(seat.place),
             ready: !!seat.door?.ready,
             services: seatBg(seat),
           },
@@ -4460,13 +4704,12 @@ export function createProxyServer(options: ServerOptions) {
     const bare = (host ?? 'device').replace(/-(?:pwsh|bash|zsh)$/, '');
     let id = own;
     if (bare !== 'device') {
-      const names = deviceHosts([...seats.values()].map((seat) => seat.place));
-      id = [...names].find(([, name]) => name === bare)?.[0];
+      id = seatNamed(bare);
       if (!id) return { outcome: 'unknown' };
     } else if (!own) return { outcome: 'own' };
     const seat = seats.get(id!);
     if (!seat || !seat.door) return { outcome: 'offline', ...(host ? { name: host } : {}) };
-    const name = seat.place.name;
+    const name = nameOf(seat.place);
     const peer = [...seat.peers].findLast((other) => other.forwardConsent && peers.has(other));
     if (!peer) return { outcome: 'unasked', name };
     if (
@@ -4620,6 +4863,7 @@ export function createProxyServer(options: ServerOptions) {
     seat.away = undefined;
     seat.place = place;
     seat.peers.add(peer);
+    if (store.seeDevice(place)) renamedDevice(device);
     markBgDeviceOnline(device);
     return seat;
   }
@@ -4851,6 +5095,11 @@ export function createProxyServer(options: ServerOptions) {
         const mcpOffer = mcpOfferSchema.safeParse(value);
         if (mcpOffer.success) {
           offerMcps(peer, mcpOffer.data.servers);
+          return;
+        }
+        const remotes = projectRemotesSchema.safeParse(value);
+        if (remotes.success) {
+          reportRemotes(peer, remotes.data.remotes);
           return;
         }
         const bgOffer = bgOfferSchema.safeParse(value);

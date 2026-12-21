@@ -112,6 +112,19 @@ test('a project moved to another folder keeps its place and name, or joins the p
   ]);
 });
 
+test('the projects are listed in the order they were put in, one left out or added after coming last', (t) => {
+  const made = fixture(t);
+  const { store } = made;
+  for (const path of ['D:\\甲', 'D:\\乙', 'D:\\丙']) create(store, path);
+  store.orderProjects(desktop.id, ['D:\\丙', 'd:\\甲']);
+  create(store, 'D:\\丁');
+  const paths = (list: ReturnType<typeof listed>) => list.map(([, path]) => path);
+  assert.deepEqual(paths(listed(store)), ['D:\\丙', 'D:\\甲', 'D:\\乙', 'D:\\丁']);
+  // A library from before projects had an order lists them as they were made.
+  store.database.exec('ALTER TABLE projects DROP COLUMN position');
+  assert.deepEqual(paths(listed(made.reopen())), ['D:\\甲', 'D:\\乙', 'D:\\丙', 'D:\\丁']);
+});
+
 test('a computer signing in under a new name renames it in its projects', (t) => {
   const { store } = fixture(t);
   create(store, 'D:\\项目\\甲');
@@ -181,4 +194,19 @@ test('moving a registered project retains each account native directory and pers
   assert.deepEqual(listed(f.store), [['台式机', to, '保留记忆']]);
   assert.equal(f.store.get(first.id).session.projectPath, to);
   assert.equal(f.store.get(first.id).session.nativeRoot, rootB);
+});
+
+test('fixed hosts remain unique even when the first fallback is already taken', (t) => {
+  const f = fixture(t);
+  const ids = [1, 2, 3].map((n) => 'abcdef0' + n + '-0000-4000-8000-000000000000');
+  for (const id of ids) f.store.seeDevice({ id, name: 'Desk' });
+  const names = () => ids.map((id) => f.store.deviceNames().get(id)?.host);
+  const before = names();
+  assert.deepEqual(before.slice(0, 2), ['device-desk', 'device-desk-abcdef']);
+  assert.equal(new Set(before).size, 3);
+  f.reopen();
+  f.store.renameDevice({ id: ids[0], name: 'Desk' }, 'Office', []);
+  assert.equal(f.store.seeDevice({ id: ids[0], name: 'Work' }), true);
+  assert.deepEqual(names(), before);
+  assert.equal(f.store.deviceNames().get(ids[0])?.alias, 'Office');
 });

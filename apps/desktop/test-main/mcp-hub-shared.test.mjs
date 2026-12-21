@@ -25,7 +25,7 @@ import {
   hubKeyPath,
   ipcEndpointOf,
 } from '../electron/mcp-hub.mjs';
-import { createSharedMcpHub } from '../electron/mcp-hub-shared.mjs';
+import { createSharedMcpHub, sameFile } from '../electron/mcp-hub-shared.mjs';
 import { openCarrier } from '../electron/tunnel-carrier.mjs';
 
 const fixtureServerPath = fileURLToPath(new URL('./fixtures/mcp-test-server.mjs', import.meta.url));
@@ -33,9 +33,35 @@ const sharedWorkerPath = fileURLToPath(
   new URL('./fixtures/mcp-shared-worker.mjs', import.meta.url),
 );
 
+// A test's clean-ups run the last set up first, and every one of them runs even when one fails. node:test runs `after`
+// hooks in the order they were added and stops at the first that throws: the folder made first was removed first, and
+// on Windows, where a folder cannot go while an MCP server started in it is still exiting, the failure skipped stopping
+// the workers, which kept the file from ever ending.
+const cleanups = new WeakMap();
+function defer(t, step) {
+  let steps = cleanups.get(t);
+  if (!steps) {
+    cleanups.set(t, (steps = []));
+    t.after(async () => {
+      const errors = [];
+      for (const each of steps.reverse()) {
+        try {
+          await each();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length > 1) throw new AggregateError(errors, 'Several clean-ups failed');
+      if (errors.length) throw errors[0];
+    });
+  }
+  steps.push(step);
+}
+
 function makeDir(t, prefix = 'mcp-shared-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Windows lets a folder go a moment after the last process in it has exited.
+  defer(t, () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return dir;
 }
 
@@ -88,7 +114,7 @@ function killPidBestEffort(pid) {
 }
 
 function registerPidFileCleanup(t, pidFile) {
-  t.after(() => {
+  defer(t, () => {
     for (const pid of readPids(pidFile)) {
       if (isPidAlive(pid)) killPidBestEffort(pid);
     }
@@ -150,7 +176,7 @@ async function spawnWorker(t, base, { eager = true, pollTimeoutMs, borrowerGrace
     pending.clear();
   });
 
-  t.after(async () => {
+  defer(t, async () => {
     if (child.exitCode !== null || child.signalCode !== null) return;
     if (child.connected) {
       try {
@@ -323,6 +349,36 @@ test('ipcEndpointOf matches desktop pipe naming on Windows and keeps POSIX socke
   assert.equal(posixLong.privateDir, true);
   assert.equal(posixLong.dir, '/var/tmp/cc-desk-tunnel-mcp-1001');
   assert.match(posixLong.endpoint, /^\/var\/tmp\/cc-desk-tunnel-mcp-1001\/[a-f0-9]{16}\.sock$/);
+});
+
+test('a socket made anew at a path is not taken for the one removed there, also where it is given the same file number', async (t) => {
+  const seen = { dev: 5, ino: 77, ctimeMs: 1000.25 };
+  assert.equal(sameFile(seen, { ...seen }), true);
+  // Linux gives the number of a file just removed to the next one made.
+  assert.equal(sameFile(seen, { ...seen, ctimeMs: 1040.5 }), false);
+  assert.equal(sameFile(seen, { ...seen, ino: 78 }), false);
+  assert.equal(sameFile(seen, null), false);
+  assert.equal(sameFile(null, null), false);
+
+  // Windows has no socket files: the endpoint there is a named pipe.
+  if (process.platform === 'win32') return;
+  const path = join(makeDir(t, 'mcp-shared-socket-'), 'hub.sock');
+  const bind = async () => {
+    const server = net.createServer();
+    await once(server.listen(path), 'listening');
+    const stat = statSync(path);
+    // What a holder that died leaves: the socket file, nobody listening.
+    server.unref();
+    return { server, stat };
+  };
+  const first = await bind();
+  assert.equal(sameFile(first.stat, statSync(path)), true);
+  rmSync(path);
+  await new Promise((resolve) => first.server.close(resolve));
+  await delay(20);
+  const second = await bind();
+  t.after(() => second.server.close());
+  assert.equal(sameFile(first.stat, second.stat), false);
 });
 
 test('multiple desktop connection processes share one MCP upstream, isolate internal routes, and hand over cleanly on holder release', async (t) => {
@@ -651,7 +707,7 @@ test('unrecognized shared hub protocol version or incompatible HTTP server falls
         foreignServer.once('error', reject);
         foreignServer.listen(endpoint, resolve);
       });
-      st.after(async () => {
+      defer(st, async () => {
         foreignServer.closeAllConnections?.();
         await new Promise((resolve) => foreignServer.close(resolve));
         if (kind === 'uds') rmSync(endpoint, { force: true });
@@ -662,7 +718,7 @@ test('unrecognized shared hub protocol version or incompatible HTTP server falls
         eager: true,
         log: (message) => logs.push(String(message)),
       });
-      st.after(async () => {
+      defer(st, async () => {
         await lease.release();
       });
 
@@ -758,7 +814,7 @@ test('impostor holding the shared pipe without the secret key is rejected and re
         impostor.once('error', reject);
         impostor.listen(endpoint, resolve);
       });
-      st.after(async () => {
+      defer(st, async () => {
         impostor.closeAllConnections?.();
         await new Promise((resolve) => impostor.close(resolve));
         if (kind === 'uds') rmSync(endpoint, { force: true });
@@ -769,7 +825,7 @@ test('impostor holding the shared pipe without the secret key is rejected and re
         eager: true,
         log: (message) => logs.push(String(message)),
       });
-      st.after(async () => {
+      defer(st, async () => {
         await lease.release();
       });
 
@@ -810,7 +866,7 @@ test(
         log,
       });
     const holder = shared();
-    t.after(() => holder.close());
+    defer(t, () => holder.close());
     await waitUntil(() => holder.role === 'holder', 'the holder');
     // The next bind of a socket is told EEXIST, as the borrowers of a holder that died may be on macOS.
     const listen = http.Server.prototype.listen;
@@ -822,10 +878,10 @@ test(
       );
       return this;
     };
-    t.after(() => (http.Server.prototype.listen = listen));
+    defer(t, () => (http.Server.prototype.listen = listen));
     const logs = [];
     const borrower = shared((message) => logs.push(message));
-    t.after(() => borrower.close());
+    defer(t, () => borrower.close());
     const role = await waitUntil(
       () => borrower.role !== 'starting' && borrower.role,
       'the second hub to settle',
@@ -873,7 +929,7 @@ test(
     assert.equal(existsSync(endpoint), true, 'stale socket file should exist on disk');
 
     const lease = acquireMcpHub(base, { eager: true });
-    t.after(async () => {
+    defer(t, async () => {
       await lease.release();
     });
 

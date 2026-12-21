@@ -6,13 +6,14 @@
 // The person and Claude share the pages. Claude's pointer is drawn on a page in view; a site Claude has not been
 // let into is asked about in the panel; the user may take the browser over, and Claude waits.
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { siteOf } from './browser-host.mjs';
 import { hostOf, isWebSite } from './browser-sites.mjs';
 import { coverageOf, inspectStyles, measure } from './browser-inspect.mjs';
-import { createRecord } from './browser-record.mjs';
+import { AWAITED, REQUEST_WAIT_MS, createRecord } from './browser-record.mjs';
 import {
   diffSnapshots,
   findInSnapshot,
@@ -22,7 +23,7 @@ import {
   sectionOf,
   withoutIcons,
 } from './browser-snapshot.mjs';
-import { createToolbox, mockedSaid, pageError } from './browser-toolbox.mjs';
+import { createToolbox, explained, mockedSaid, pageError } from './browser-toolbox.mjs';
 import { DebuggerTransport } from './browser-transport.mjs';
 
 // Said to Claude as a tool's result, not a fault of the tool: the user has not allowed something, or is busy.
@@ -59,10 +60,15 @@ const WORK_LIMIT_MS = 150_000;
 // How long the frames of a page are waited for when it is read. One that never becomes ready (an ad's, most
 // often) would keep the whole page waiting.
 const LOAD_QUIET_MS = 1500;
+// The most a step's wait for the page to settle takes after the step (settle): the load, the requests it set off
+// (REQUEST_WAIT_MS of the record), the page's stillness.
+const SETTLE_MS = 10_000;
 // Elements that are controls by what they are, and those whose inside is part of them.
 const HOLDER_TAGS = new Set(['A', 'BUTTON', 'LABEL', 'SUMMARY', 'SELECT']);
 // Controls that are often an icon and nothing else, and the classes icons are drawn by.
 const UNNAMED_ROLES = new Set(['button', 'link', 'menuitem', 'tab']);
+// Fields whose value the tree reads from aria-valuenow before the field.
+const RANGED = new Set(['spinbutton', 'slider']);
 const ICON_CLASS =
   /^(?:fa[srlbd]?|bi|mdi|ti|ri|ion|pi|icon|ico|glyphicon|lucide|octicon|codicon|feather|anticon|el-icon|svg-icon)[-_][\w-]+$|[\w-]+[-_]icon$/i;
 const ICON_SIZE = /[-_](?:fw|lg|sm|xs|xl|\d+x|spin|pulse|solid|regular|light|fill|outline)$/i;
@@ -197,7 +203,7 @@ export function cookieSites(method, params = {}, pageUrl = '') {
 }
 
 // What does something to a page: while the user has the browser, none of it is done for Claude. (What keeps
-// Puppeteer's session going, and answering a dialog the user was shown, still is.)
+// Puppeteer's session going still is.)
 const ACTS =
   /^(Input\.|Runtime\.(evaluate|callFunctionOn|compileScript|runScript)$|Page\.(navigate|reload|navigateToHistoryEntry|setDocumentContent|close|bringToFront)$|DOM\.(set|remove|focus|move|copy|perform|undo|redo)|Emulation\.set|Network\.(setCookie|deleteCookies|emulate))/;
 
@@ -257,13 +263,30 @@ function kidsOfSnapshot(nodes) {
   };
 }
 
+// Claude's arrow at rest leans this many degrees anticlockwise about its point, as pointers commonly do (upright,
+// so wide an arrow looks stiff). The help's picture of it (help.css `.fig-browser-pointer svg`) leans as much.
+const POINTER_TILT = 15;
+// How it is seen to press: as a finger leans into a press, the arrow tips over its point, a little into the page,
+// holds while the button is down, and once it is up springs back past where it rests, swings back, and settles.
+// `down` is its pose while pressed (`right` for the right button: the other way), from `rest`, which has the same
+// functions for the two to be eased between; `in` is how it goes down, `out` how it comes back (a damped spring).
+const POINTER_PRESS = {
+  rest: `rotate(${-POINTER_TILT}deg) perspective(50px) rotate3d(-.92,.39,0,0deg) translate(0,0)`,
+  down: `rotate(${-POINTER_TILT - 16}deg) perspective(50px) rotate3d(-.92,.39,0,20deg) translate(0,1.5px)`,
+  right: `rotate(${16 - POINTER_TILT}deg) perspective(50px) rotate3d(-.92,.39,0,20deg) translate(0,1.5px)`,
+  in: '.12s cubic-bezier(.2,.7,.3,1)',
+  out: '.7s linear(0,.087,.306,.59,.877,1.118,1.283,1.363,1.364,1.304,1.207,1.098,.998,.921,.876,.861,.873,.904,.943,.983,1.016,1.039,1.05,1.05,1.042,1.029,1.014,1,.989,.983,1)',
+};
+
 // Drawn in a world of its own in the page, where the page's scripts do not see it: Claude's pointer, which
-// travels to where Claude is about to click and is seen to press there. A press pushes the arrow down, holds it
-// while the button is down (a drag) and lets it spring back; a ring spreads from the point, dashed for the right
-// button. The ring has a white edge as well as Claude's colour, to be seen on dark pages as on light ones.
-// Between Claude's steps it rests where it last was, as a mouse pointer does, and the next step sets out from
-// there: dimmed, so that it does not look at work, and without its name, which would lie over what the user
-// reads. It never takes a click of the user's (`pointer-events: none`).
+// travels to where Claude is about to click and is seen to press there. The arrow is wide and rounded, Claude's
+// colour edged in white with a soft shadow, to be seen on dark pages as on light ones; its point is the point
+// clicked. A press tips it over its point (POINTER_PRESS), holds it while the button is down (a drag) and lets it
+// spring back once the button is up; its shadow draws in as it nears the page. A thin ring spreads from the
+// point, dashed for the right button, which also tips the arrow the other way. Between Claude's steps it rests
+// where it last was, as a mouse pointer does, and the next step sets out from there: dimmed, so that it does not
+// look at work, and without its name, which would lie over what the user reads. It never takes a click of the
+// user's (`pointer-events: none`).
 const pointerScript = (label, colour) => `(() => {
   if (window.__ccdtPointer) return;
   const host = document.createElement('div');
@@ -271,46 +294,48 @@ const pointerScript = (label, colour) => `(() => {
   host.style.cssText = 'all:initial;position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none';
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = \`<style>
-    .p{position:fixed;left:0;top:0;opacity:0;transition:transform var(--t,.18s) cubic-bezier(.2,.8,.2,1),opacity .25s;will-change:transform;filter:drop-shadow(0 2px 5px rgba(0,0,0,.28))}
+    .p{position:fixed;left:0;top:0;opacity:0;will-change:transform;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3));transition:transform var(--t,.18s) cubic-bezier(.2,.8,.2,1),opacity .25s,filter ${POINTER_PRESS.out}}
     .p.on{opacity:1}
     .p.on.rest{opacity:.8}
-    .a{display:block;transform-origin:3px 2.5px;transition:transform .3s cubic-bezier(.3,1.9,.5,1)}
-    .p.down{filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}
-    .p.down .a{transform:scale(.62);transition:transform .07s ease-out}
-    .tag{position:absolute;left:15px;top:17px;font:600 11px/1 system-ui,sans-serif;color:#fff;background:${colour};padding:4px 7px;border-radius:9px 9px 9px 3px;white-space:nowrap;transition:opacity .25s}
+    .p.down{filter:drop-shadow(0 .5px 1px rgba(0,0,0,.4));transition:transform var(--t,.18s) cubic-bezier(.2,.8,.2,1),opacity .25s,filter ${POINTER_PRESS.in}}
+    .a{display:block;margin:-3px 0 0 -3px;transform-origin:3px 3px;transform:${POINTER_PRESS.rest};transition:transform ${POINTER_PRESS.out}}
+    .p.down .a{transform:${POINTER_PRESS.down};transition:transform ${POINTER_PRESS.in}}
+    .p.down.right .a{transform:${POINTER_PRESS.right}}
+    .tag{position:absolute;left:15px;top:19px;font:600 11px/1 system-ui,sans-serif;color:#fff;background:${colour};padding:4px 7px;border-radius:9px 9px 9px 3px;white-space:nowrap;transition:opacity .25s}
     .p.rest .tag{opacity:0}
-    .p.up .tag{top:-21px}
-    .p.left .tag{left:auto;right:14px}
-    .ring,.dot{position:fixed;border-radius:50%;box-sizing:border-box;opacity:0}
-    .ring{width:52px;height:52px;margin:-26px 0 0 -26px;border:3px solid ${colour};background:${colour}2e;box-shadow:0 0 0 1.5px #fff,inset 0 0 0 1.5px #fff;animation:r .42s cubic-bezier(.15,.7,.3,1)}
-    .ring.right{border-style:dashed;background:none}
-    .dot{width:12px;height:12px;margin:-6px 0 0 -6px;background:${colour};border:2px solid #fff;animation:d .42s ease-out}
-    @keyframes r{from{opacity:1;transform:scale(.2)}70%{opacity:.75}to{opacity:0;transform:scale(1.25)}}
-    @keyframes d{from{opacity:1;transform:scale(.5)}30%{opacity:1;transform:scale(1.15)}to{opacity:0;transform:scale(.8)}}
+    .p.up .tag{top:-23px;border-radius:9px}
+    .p.left .tag{left:auto;right:16px;border-radius:9px}
+    .ring{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;box-sizing:border-box;opacity:0;border:2px solid ${colour};box-shadow:0 0 0 1px rgba(255,255,255,.7),inset 0 0 0 1px rgba(255,255,255,.7);animation:r .55s cubic-bezier(.2,.6,.35,1)}
+    .ring.right{border:0;box-shadow:none}
+    .ring svg{display:block;overflow:visible}
+    @keyframes r{from{opacity:.9;transform:scale(.35)}55%{opacity:.7}to{opacity:0;transform:scale(1.1)}}
     @media (prefers-reduced-motion:reduce){
-      .p,.a,.p.down .a{transition:opacity .25s}
-      .ring,.dot{animation:f .42s linear}
-      @keyframes f{from{opacity:1}to{opacity:0}}
+      .p,.p.down,.a,.p.down .a{transition:opacity .25s}
+      .p.down .a,.p.down.right .a{transform:${POINTER_PRESS.rest};filter:brightness(.8)}
+      .ring{animation:f .5s linear}
+      @keyframes f{from{opacity:.9}to{opacity:0}}
     }
-  </style><div class="p"><svg class="a" width="22" height="22" viewBox="0 0 22 22"><path d="M3 2.5l15 6.6-6.4 2.2-2.3 6.5z" fill="${colour}" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="tag">${label}</span></div>\`;
+  </style><div class="p"><svg class="a" width="24" height="25" viewBox="0 0 24 25"><path d="M2.97 4.6Q3 3 4.17 4.09L15.65 14.8Q17.26 16.3 15.1 15.89L9.26 14.77Q7.88 14.51 7.12 15.68L3.86 20.66Q2.66 22.5 2.7 20.3Z" fill="${colour}" stroke="#fff" stroke-width="2" stroke-linejoin="round" paint-order="stroke"/></svg><span class="tag">${label}</span></div>\`;
   const pointer = root.querySelector('.p');
   // Where it is, once it has been put somewhere in this document.
   let x = 0, y = 0, placed = false;
   // When the latest press is seen, and when the next may be: presses quicker than that (a double click) are
-  // drawn one after the other, so that two are seen.
+  // drawn one after the other, so that two are seen. A press is seen to hold for HOLD at least, and the click
+  // waits PRESS_IN after it starts down: by then the arrow is most of the way there; it comes back afterwards.
   let downAt = 0, nextAt = 0;
-  const GAP = 190, HOLD = 110, PRESS_IN = 70;
+  const GAP = 280, HOLD = 150, PRESS_IN = 80;
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const attach = () => { if (!host.isConnected) (document.documentElement || document.body).appendChild(host); };
+  // The ring of the right button: twelve dashes, as evenly spaced as a dashed border is not, one at each hour.
+  const DASHED = '<svg width="44" height="44"><circle cx="22" cy="22" r="21" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="4" stroke-dasharray="7.4 3.6" stroke-dashoffset="3.7"/><circle cx="22" cy="22" r="21" fill="none" stroke="${colour}" stroke-width="2" stroke-dasharray="6.6 4.4" stroke-dashoffset="3.3"/></svg>';
   const spread = (kind, at) => {
-    for (const name of kind === 'right' ? ['ring right'] : ['ring', 'dot']) {
-      const mark = document.createElement('div');
-      mark.className = name;
-      mark.style.left = at[0] + 'px';
-      mark.style.top = at[1] + 'px';
-      mark.addEventListener('animationend', () => mark.remove());
-      root.insertBefore(mark, pointer);
-    }
+    const mark = document.createElement('div');
+    mark.className = kind === 'right' ? 'ring right' : 'ring';
+    if (kind === 'right') mark.innerHTML = DASHED;
+    mark.style.left = at[0] + 'px';
+    mark.style.top = at[1] + 'px';
+    mark.addEventListener('animationend', () => mark.remove());
+    root.insertBefore(mark, pointer);
   };
   const put = (nx, ny) => {
     pointer.style.transform = 'translate(' + nx + 'px,' + ny + 'px)';
@@ -347,7 +372,11 @@ const pointerScript = (label, colour) => `(() => {
       const at = Math.max(now + this.to(nx, ny, instant), nextAt);
       downAt = at;
       nextAt = at + GAP;
-      setTimeout(() => { pointer.classList.add('down'); spread(button, [nx, ny]); }, at - now);
+      setTimeout(() => {
+        pointer.classList.toggle('right', button === 'right');
+        pointer.classList.add('down');
+        spread(button, [nx, ny]);
+      }, at - now);
       return instant || still() ? 0 : at - now + PRESS_IN;
     },
     release() {
@@ -409,8 +438,6 @@ export function createBrowserAgent({
   nativeImage,
   deviceName = 'this computer',
   pointer = { label: 'Claude', colour: '#d9652b' },
-  // Puts a page's dialog to the user: resolves `{ accept, text }`.
-  askUser = async () => ({ accept: false }),
   // How long a download or an upload of Claude's waits for the user's answer in the panel.
   askWaitMs = 25_000,
 }) {
@@ -580,6 +607,13 @@ export function createBrowserAgent({
     );
   }
 
+  // Electron runs code in a page only once its document has stopped loading (`executeJavaScriptInIsolatedWorld`
+  // waits for `did-stop-loading` while `isLoadingMainFrame()`, in its lib/browser/api/web-contents.ts). A script
+  // of the page's that is slow to come, as third parties' often are for seconds, would hold the pointer that long,
+  // and every click that waits for it; one that never comes, until the call is given up. So the pointer is let be
+  // while a document loads, and drawn where Claude left it once it has (`did-stop-loading` in onTab).
+  const drawable = (contents) => !!contents?.getURL() && !contents.isLoadingMainFrame();
+
   // `step(instant)` is what the pointer is asked to do: the code of a call on it.
   async function showPointer(session, step) {
     const tab = session.tab;
@@ -587,7 +621,7 @@ export function createBrowserAgent({
     // moves, and is waited for, only while someone can watch it.
     const live = host.audience(tab.id) === 'live';
     const contents = host.contentsOf(tab.id);
-    if (!contents) return 0;
+    if (!drawable(contents)) return 0;
     try {
       const time = await contents.executeJavaScriptInIsolatedWorld(POINTER_WORLD, [
         {
@@ -602,7 +636,7 @@ export function createBrowserAgent({
   // Something asked of the pointer where it has been drawn already.
   function toPointer(tabId, code) {
     const contents = host.contentsOf(tabId);
-    if (!contents) return Promise.resolve(null);
+    if (!drawable(contents)) return Promise.resolve(null);
     return contents
       .executeJavaScriptInIsolatedWorld(POINTER_WORLD, [
         { code: `window.__ccdtPointer ? window.__ccdtPointer.${code} : null` },
@@ -625,10 +659,25 @@ export function createBrowserAgent({
   async function withoutPointer(tabId, take) {
     const hidden = await toPointer(tabId, 'hide()');
     try {
+      if (hidden) await shownAnew(tabId);
       return await take();
     } finally {
       if (hidden !== null) void toPointer(tabId, 'show()');
     }
+  }
+
+  // Until a frame of the page drawn since now has been shown. `capturePage` copies the frame last shown, and the
+  // pointer hidden by the page's script can be shown later than the script's two animation frames: on a busy
+  // computer, after the picture. Of the protocol only a screenshot has Chromium draw the page anew and waits
+  // until that is shown: a small one, thrown away. A page that draws nothing (its window out of sight) never
+  // answers, and is not waited for beyond a second; one that cannot be asked is taken as it is.
+  async function shownAnew(tabId) {
+    const wire = host.contentsOf(tabId)?.debugger;
+    if (!wire?.isAttached()) return;
+    const drawn = wire
+      .sendCommand('Page.captureScreenshot', { format: 'jpeg', quality: 0, optimizeForSpeed: true })
+      .catch(() => {});
+    await soon(drawn, 1000);
   }
 
   async function beforeInput(session, method, params) {
@@ -671,6 +720,13 @@ export function createBrowserAgent({
     if (takeover && ACTS.test(method))
       throw new BrowserRefusal(
         'The user has taken over the browser; Claude is waiting. Nothing more was done to the page.',
+      );
+    // Neither Puppeteer nor raw CDP replies name the question. Only answer through the host,
+    // even with full protocol access. Electron handles beforeunload separately (will-prevent-unload).
+    // The legacy message tunnel can wrap another command outside this check.
+    if (method === 'Page.handleJavaScriptDialog' || method === 'Target.sendMessageToTarget')
+      throw new BrowserRefusal(
+        'Use a page CDP session for commands. Answer a confirm with the dialog ID from the tool result.',
       );
     // Tabs are the browser's to close: the page object has no window of its own to close here.
     if (method === 'Target.closeTarget')
@@ -822,6 +878,23 @@ export function createBrowserAgent({
       );
   }
 
+  // What the page shows in its tab while Claude is not at work there (it answered a step later, or the user was
+  // there), as Claude comes back to it; before its session is attached, which a page waiting for an answer
+  // would hold up. An alert is closed, and Claude told what it said. A question Claude's session did not hear of
+  // (it came before the session) is the user's to answer.
+  function caughtUp(tab) {
+    const shown = tab.dialog;
+    if (shown?.type === 'alert') {
+      if (takeover || !host.answerDialog(tab.id, shown.id, true, 'claude')) return null;
+      return `Since your last step the page showed an alert: ${JSON.stringify(shown.message)}. It was closed.`;
+    }
+    if (shown && !sessions.get(tab.id)?.session)
+      throw new BrowserRefusal(
+        `The page of ${tab.id} is asking (confirm) ${JSON.stringify(shown.message)}, from before you were at work there, and runs nothing until it is answered. It is shown to the user in the browser panel on ${deviceName}: ask them to answer it.`,
+      );
+    return null;
+  }
+
   // Claude's session on a tab's page, made on first use.
   async function sessionOf(tab) {
     // A call still at work when the user closed the browser to Claude does not begin a new one.
@@ -829,9 +902,14 @@ export function createBrowserAgent({
       throw new BrowserRefusal(
         `The user has turned off Claude's use of this browser on ${deviceName}. Nothing was done. Tell the user if the task needs it.`,
       );
+    const told = caughtUp(tab);
+    const tell = (session) => {
+      if (told) session.notes.push(told);
+      return session;
+    };
     take(tab);
     const known = sessions.get(tab.id);
-    if (known) return known.ready;
+    if (known) return known.ready.then(tell);
     const entry = {};
     entry.ready = (async () => {
       host.realize(tab);
@@ -842,7 +920,19 @@ export function createBrowserAgent({
         refs: new Map(),
         ids: new Map(),
         notes: [],
-        dialog: null,
+        get dialog() {
+          return tab.dialog;
+        },
+        reply(token, accept) {
+          if (
+            takeover ||
+            sessions.get(tab.id) !== entry ||
+            !host.answerDialog(tab.id, token, accept, 'claude')
+          )
+            throw new BrowserRefusal(
+              'Missing or stale dialog ID. Read the current question with snapshot before answering.',
+            );
+        },
         dialogWaiters: [],
         arrival: null,
         inputs: Promise.resolve(),
@@ -899,11 +989,6 @@ export function createBrowserAgent({
       session.page.on('framenavigated', (frame) => {
         if (frame === session.page.mainFrame()) session.recordedFrom = 'load';
       });
-      // A new document has none of the pointer: it is drawn again where it was once the page is there, while
-      // the tab is still Claude's and the user has not taken the browser.
-      session.page.on('domcontentloaded', () => {
-        if (tab.claude && !takeover) void pointerBack(session);
-      });
       // What this browser does not have, said where a page runs into it.
       session.page.on('pageerror', (error) => {
         const note =
@@ -911,31 +996,12 @@ export function createBrowserAgent({
         if (/prompt\(\) is (and will )?not (be )?supported/i.test(String(error?.message)))
           if (!session.notes.includes(note)) session.notes.push(note);
       });
-      // With Claude's session on a page, the page's dialogs (alert, confirm, prompt) come here and not to the
-      // screen. One that opens while Claude is not at work is the user's, and is put to them. One that Claude's
-      // step opens: an alert is only read; a question is left open for Claude's code to answer.
-      session.page.on('dialog', (dialog) => {
-        const type = dialog.type();
-        const message = dialog.message();
-        if (type === 'beforeunload') return void dialog.accept().catch(() => {});
-        if (tab.busy <= 0)
-          return void askUser({ type, message, value: dialog.defaultValue(), url: tab.url }).then(
-            (answer) => (answer.accept ? dialog.accept(answer.text) : dialog.dismiss()),
-            () => dialog.dismiss(),
-          );
-        if (type === 'alert') {
-          session.notes.push(`The page showed an alert: ${JSON.stringify(message)}.`);
-          return void dialog.accept().catch(() => {});
-        }
-        session.dialog = dialog;
-        for (const waiter of session.dialogWaiters.splice(0)) waiter();
-      });
       entry.session = session;
       return session;
     })();
     sessions.set(tab.id, entry);
     try {
-      return await entry.ready;
+      return tell(await entry.ready);
     } catch (error) {
       sessions.delete(tab.id);
       throw error;
@@ -944,7 +1010,24 @@ export function createBrowserAgent({
 
   // While Claude holds a page, a click of Claude's that would leave for a site it has not been let into goes
   // nowhere: the user is asked, and Claude told.
-  host.onTab(({ type, tab, from, name, file, state, url }) => {
+  host.onTab(({ type, tab, from, name, file, state, url, error, dialog, accept, by }) => {
+    if (type === 'show-dialog') {
+      // An alert can arrive while Puppeteer is still connecting. Do not wait for a
+      // connection which is itself waiting for the page to resume.
+      if (tab.dialog.type === 'alert' && tab.busy > 0 && !takeover && sessions.has(tab.id)) {
+        noteTo(tab.id, `The page showed an alert: ${JSON.stringify(tab.dialog.message)}.`);
+        host.answerDialog(tab.id, tab.dialog.id, true, 'claude');
+      } else {
+        const session = sessions.get(tab.id)?.session;
+        if (session) for (const waiter of session.dialogWaiters.splice(0)) waiter();
+      }
+      return;
+    }
+    if (type === 'dialog' && by === 'user')
+      noteTo(
+        tab.id,
+        `The user answered the page's ${dialog.type} ${JSON.stringify(dialog.message)}: ${accept ? 'OK' : 'Cancel'}.`,
+      );
     if (type === 'closed') {
       const entry = sessions.get(tab.id);
       sessions.delete(tab.id);
@@ -960,6 +1043,12 @@ export function createBrowserAgent({
       if (handoff?.tab === tab.id) answerHandoff(handoff.id, 'cancel');
       changed();
     }
+    // A page of Claude's step refused for its certificate: going on past it is the user's to choose, in the panel.
+    if (type === 'certificate' && tab.busy > 0)
+      noteTo(
+        tab.id,
+        `The page's certificate is not trusted (${error}): the browser shows a warning instead of the page. Only the user can choose to go on past it, in the browser panel on ${deviceName}, where a browser lets them; ask them if the task needs the page.`,
+      );
     if (type === 'popup-refused')
       noteTo(
         tab.id,
@@ -1073,6 +1162,15 @@ export function createBrowserAgent({
       leave(...args);
     });
     contents.on('did-redirect-navigation', leave);
+    // A new document has none of the pointer, nor is it drawn while the document loads (`drawable`): it is drawn
+    // again where it was once the page has loaded, while the tab is still Claude's and the user has not taken the
+    // browser; at rest, unless a call of Claude's is at work on it.
+    contents.on('did-stop-loading', () => {
+      const session = sessions.get(tab.id)?.session;
+      if (!session || !tab.claude || takeover) return;
+      void pointerBack(session);
+      if (tab.busy <= 0) restPointer(session);
+    });
   });
 
   // The tab Claude works on: the one named, its own from before, the one in view, or a new one.
@@ -1123,7 +1221,8 @@ export function createBrowserAgent({
       let session;
       try {
         // Asked first: a tab Claude is refused does not become the one it works on, nor is its page attached to.
-        if (gated && tab.url) await gate(siteOf(tab.url));
+        // Even open (which gates the destination) may have to read a dialog of the previous site.
+        if ((gated || tab.dialog) && tab.url) await gate(siteOf(tab.url));
         if (tab.id !== scope.current || tab.id !== current) moveTo(tab, scope);
         session = await sessionOf(tab);
         session.named = !!tabId;
@@ -1241,49 +1340,86 @@ export function createBrowserAgent({
     return { tree, framesLeftOut: left };
   }
 
-  // After something was done to the page: the page it leads to has loaded, and the page has stopped changing.
-  async function settle(session, { quick = false } = {}) {
-    const { tab, page } = session;
+  // After something was done to the page (since `since`, a mark of the record): the page it leads to has loaded,
+  // the requests for content it set off have ended (record.unfinished says which count), and the page has stopped
+  // changing. So the result is the page the user sees, not its skeleton, and Claude need not wait by itself.
+  // Each request is waited for as long as record.awaited allows, and the requests no longer than REQUEST_WAIT_MS
+  // in all: one still on its way then is named with the result (record.troubles). Loading, requests and the
+  // page's stillness together take SETTLE_MS at most.
+  // `linger`: a field that searches as it is typed into asks a moment after the typing (a debounce): what it
+  // asks within so long of the step is the step's.
+  async function settle(
+    session,
+    { quick = false, since = session.record.mark(), linger = 0 } = {},
+  ) {
+    const { tab } = session;
+    const began = Date.now();
+    const deadline = began + SETTLE_MS;
     await sleep(quick ? 30 : 120);
     // A page with a dialog open runs nothing until the dialog is answered.
     if (session.dialog) return;
     // The page it led to, loaded. A page can stay "loading" for ever (a frame inside it whose page never comes):
     // one that has sent and received nothing for a while is taken as it is.
-    const began = Date.now();
-    const until = began + 10_000;
+    const loading = Date.now();
     while (
       tab.loading &&
-      Date.now() < until &&
-      (Date.now() - began < 400 || session.record.quietFor() < LOAD_QUIET_MS)
+      Date.now() < deadline &&
+      (Date.now() - loading < 400 || session.record.quietFor() < LOAD_QUIET_MS)
     )
       await sleep(60);
-    await page
-      .evaluate(
-        (quiet, limit) =>
-          new Promise((resolve) => {
-            const done = () => {
-              observer.disconnect();
-              clearTimeout(timer);
-              clearTimeout(stop);
-              resolve();
-            };
-            let timer = setTimeout(done, quiet);
-            const stop = setTimeout(done, limit);
-            const observer = new MutationObserver(() => {
-              clearTimeout(timer);
-              timer = setTimeout(done, quiet);
-            });
-            observer.observe(document.documentElement, {
-              childList: true,
-              subtree: true,
-              attributes: true,
-              characterData: true,
-            });
-          }),
-        quick ? 60 : 140,
-        quick ? 600 : 2500,
-      )
-      .catch(() => {});
+    const until = Math.min(began + REQUEST_WAIT_MS, deadline);
+    const awaited = () => Date.now() < until && session.record.awaited(since).length > 0;
+    // What came back may set off more (a list, then its details): looked at again once the page is still.
+    for (;;) {
+      while (awaited() && !session.dialog) await sleep(50);
+      if (session.dialog || Date.now() >= deadline) return;
+      await stillPage(session, quick, deadline - Date.now());
+      if (session.dialog) return;
+      if (awaited()) continue;
+      const left = began + linger - Date.now();
+      if (left <= 0) return;
+      const window = session.record.mark();
+      await sleep(left);
+      linger = 0;
+      if (!session.record.requests({ since: window }).some((entry) => AWAITED.has(entry.type)))
+        return;
+    }
+  }
+  // Until the page's document has not changed for a moment (a short while, and `most` at most).
+  async function stillPage({ page }, quick, most) {
+    const limit = Math.max(0, Math.min(quick ? 600 : 2500, most));
+    if (!limit) return;
+    await soon(
+      page
+        .evaluate(
+          (quiet, limit) =>
+            new Promise((resolve) => {
+              const done = () => {
+                observer.disconnect();
+                clearTimeout(timer);
+                clearTimeout(stop);
+                resolve();
+              };
+              let timer = setTimeout(done, quiet);
+              const stop = setTimeout(done, limit);
+              const observer = new MutationObserver(() => {
+                clearTimeout(timer);
+                timer = setTimeout(done, quiet);
+              });
+              observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                characterData: true,
+              });
+            }),
+          quick ? 60 : 140,
+          limit,
+        )
+        .catch(() => {}),
+      // A page too busy to answer is not waited for beyond it.
+      limit + 500,
+    );
   }
 
   const refOf = (session, node) =>
@@ -1350,6 +1486,15 @@ export function createBrowserAgent({
         else if (key === 'colspan' && Number(value) > 1) node.colspan = Math.min(Number(value), 50);
         else if (key === 'aria-sort' && /^(ascending|descending)$/.test(value)) node.sort = value;
       }
+    });
+    // A number field or slider of the browser's own says the value it holds. The tree gives its aria-valuenow
+    // first, which pages leave behind the value: a component library's field moves it on commit, a script sets
+    // the value and not the attribute.
+    const held = nodes?.inputValue;
+    (held?.index ?? []).forEach((index, at) => {
+      const node = nodeOf.get(nodes.backendNodeId[index]);
+      if (node && RANGED.has(node.role) && strings[nodes.nodeName[index]] === 'INPUT')
+        node.value = strings[held.value[at]];
     });
     const kids = kidsOfSnapshot(nodes);
     // A button or link that is only an icon, and named by nothing: what its markup calls it (its id, the
@@ -1573,6 +1718,18 @@ export function createBrowserAgent({
     }
     let root;
     if (within) root = await tools.handleOf(session, within);
+    // A part that is not shown now (a menu closed again, a panel not chosen) has nothing in the tree: said as
+    // that, not as a part with nothing in it.
+    const hidden =
+      !!root &&
+      (await root
+        // A box of `display: contents` has no box of its own, and is shown as its children are.
+        .evaluate(
+          (el) =>
+            !el.checkVisibility({ visibilityProperty: true }) &&
+            getComputedStyle(el).display !== 'contents',
+        )
+        .catch(() => false));
     const { tree, framesLeftOut } = await treeOf(session, root).finally(() => {
       if (root && root !== within) void root.dispose().catch(() => {});
     });
@@ -1585,6 +1742,7 @@ export function createBrowserAgent({
       ...options,
     });
     rendered.framesLeftOut = framesLeftOut;
+    rendered.hidden = hidden;
     return { rendered, url };
   }
   const headOf = async (session, url) =>
@@ -1600,7 +1758,7 @@ export function createBrowserAgent({
       return `${head}\nThis address is a PDF file, shown in the browser's own viewer: its words cannot be read as text here (snapshot, find and text give nothing of it). A screenshot shows the part of it in view; in run, goto(address + "#page=4&navpanes=0&view=Fit") puts the whole of page 4 in one picture (view=FitH: as wide as the view, larger to read) and scroll(700) moves down. To have the file itself: await download() in run saves it on ${deviceName}, as the user's setting for downloads allows, and says where: a tool that reads files on that computer can read it there.`;
     if (!rendered.lines)
       return within
-        ? `${head}\n(Nothing readable in ${within}: it may be hidden or empty.)`
+        ? `${head}\n(${rendered.hidden ? `${within} is on the page but not shown now (hidden, or closed), so there is nothing of it to read.` : `Nothing readable in ${within}: no words or controls in it.`})`
         : `${head}\n(The page shows nothing readable yet.)`;
     // Asked for shortly, ended shortly: how much more there is, and the first headings of it.
     if (rendered.dropped && tight) {
@@ -1864,6 +2022,7 @@ export function createBrowserAgent({
         ].map((step) => Promise.resolve(step).catch(() => {})),
       );
       session.emulation = {};
+      await shownAnew(session.tab.id);
       return 'Emulation is off: the page is shown as this browser shows it.';
     }
     if (typeof options !== 'object')
@@ -1897,6 +2056,17 @@ export function createBrowserAgent({
     } else if (Object.hasOwn(options, 'device') || Object.hasOwn(options, 'width'))
       now.device = undefined;
     const has = (key) => Object.hasOwn(options, key);
+    // Whether how the page looks was changed: its size, or what its style sheets and scripts ask of the screen.
+    const looks = [
+      'width',
+      'height',
+      'mobile',
+      'touch',
+      'scale',
+      'colorScheme',
+      'reducedMotion',
+      'media',
+    ].some(has);
     if (has('width') || has('height') || has('mobile') || has('touch') || has('scale')) {
       const size = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
       const viewport = {
@@ -1974,6 +2144,9 @@ export function createBrowserAgent({
       now.geolocation = options.geolocation || undefined;
     }
     session.emulation = now;
+    // The page hears of a look that changed (a media query's change, a resize) as it next draws, not as the
+    // setting is taken: read at once, it still says the old one. So it is drawn once before the code goes on.
+    if (looks) await shownAnew(session.tab.id);
     const said = emulationSaid(now);
     return said
       ? `Emulating: ${said}. It stays (the user sees it too) until emulate(null).`
@@ -2009,10 +2182,8 @@ export function createBrowserAgent({
       )
         await sleep(100);
       id = [...(session.openedNow ?? [])].reverse().find((one) => host.find(one));
-      if (!id)
-        throw new Error(
-          'tab() without a name is the tab this page opened last, and it has opened none. tab("t2") names one; the tabs tool lists them.',
-        );
+      // The page opened none: null, for the code to go on without it (`(await tab()) ?? page`).
+      if (!id) return null;
     }
     const tab = host.find(String(id));
     if (!tab) throw new Error(`There is no tab ${id}. The tabs tool lists them.`);
@@ -2037,8 +2208,9 @@ export function createBrowserAgent({
     const other = await sessionOf(tab);
     other.scope = session.scope;
     call.cleanup.push(host.hold(tab.id));
+    const since = other.record.mark();
     await arrive(other, address);
-    await settle(other);
+    await settle(other, { since });
     return other;
   }
   // The file at an address (the page's own, unless another is given), saved as the browser saves a download:
@@ -2229,8 +2401,14 @@ export function createBrowserAgent({
   const toolbox = tools.toolbox;
 
   // What Claude should know besides what it asked for: a dialog waiting, a navigation stopped, a tab opened.
-  const dialogNote = (session) =>
-    `The page is asking (${session.dialog.type()}): ${JSON.stringify(session.dialog.message())}. Nothing else on the page runs until it is answered: call run with dialog.accept() or dialog.dismiss().`;
+  // Only a result gives out an ID. Code that ran before this question cannot look up its ID
+  // in a live helper and accidentally answer it in place of an earlier one.
+  const dialogNote = (session) => {
+    if (takeover)
+      return 'The user is answering a page dialog. Read the page again after they hand back the browser.';
+    const token = (session.dialog.token ??= randomUUID());
+    return `The page is asking (${session.dialog.type}): ${JSON.stringify(session.dialog.message)}. Nothing else on the page runs until it is answered: in a new run on ${session.tab.id}, use await dialog.accept("${token}") or await dialog.dismiss("${token}").`;
+  };
   function notesOf(session) {
     const notes = session.notes.splice(0);
     if (session.dialog) notes.push(dialogNote(session));
@@ -2298,6 +2476,7 @@ export function createBrowserAgent({
     return work(
       tabId,
       async (session) => {
+        if (session.dialog) return textResult('The address was not opened. ' + dialogNote(session));
         act('navigate', blank ? '' : hostOf(siteOf(address) ?? address));
         const from = session.record.mark();
         let response;
@@ -2310,7 +2489,8 @@ export function createBrowserAgent({
         const whose = beside && byClaude(beside) ? "another session's" : "the user's";
         const head = `Tab ${session.tab.id}${beside ? ` (new; ${whose} tab ${beside.id} was left as it is)` : ''}`;
         if (blank) return textResult(`${head}\nAn empty page.`);
-        await settle(session);
+        await settle(session, { since: from });
+        if (session.dialog) return textResult(head + notesOf(session));
         const status = response?.status();
         const parts = [head];
         if (status >= 400) parts.push(`HTTP ${status}`);
@@ -2322,8 +2502,12 @@ export function createBrowserAgent({
           await snapshotText(session, { interactive, budget: 8000, limit: limit ?? undefined }),
         );
         const text = parts.join('\n');
+        // Where the data came from, said as it comes: the way to the whole of it.
+        const fetched = session.record.fetchedText(from);
         const troubles = await troublesWithSource(session, from, 'While loading');
-        return textResult(`${text}${troubles ? `\n\n${troubles}` : ''}${notesOf(session)}`);
+        return textResult(
+          `${text}${fetched ? `\n\n${fetched}` : ''}${troubles ? `\n\n${troubles}` : ''}${notesOf(session)}`,
+        );
       },
       { gated: false },
     );
@@ -2480,7 +2664,7 @@ export function createBrowserAgent({
           }),
         ]);
       } catch (error) {
-        failure = error;
+        failure = explained(error, out);
       } finally {
         clearTimeout(timer);
         call.over = true;
@@ -2521,18 +2705,19 @@ export function createBrowserAgent({
       if (session.dialog) {
         /* Said in the notes: the page shows nothing new until the dialog is answered. */
       } else if (failure && !out.looked) {
-        await settle(session);
+        await settle(session, { since: from });
         parts.push(
           await pageAfterError(session, failure, before).catch(() =>
             session.page.url() !== before ? `Now at: ${session.page.url()}` : '',
           ),
         );
       } else if (!out.looked && silent) {
-        await settle(session);
+        await settle(session, { since: from });
         const look = await lookAgain(session).catch(() => '');
         if (look) parts.push(look);
         else if (session.page.url() !== before) parts.push(`Now at: ${session.page.url()}`);
       } else if (session.page.url() !== before) parts.push(`Now at: ${session.page.url()}`);
+      parts.push(session.record.fetchedText(from));
       parts.push(await troublesWithSource(session, from, 'While this ran'));
       if (session.mocks?.size)
         parts.push(
@@ -2595,6 +2780,13 @@ export function createBrowserAgent({
     return textResult(listTabs(scope));
   }
 
+  function takeOver() {
+    takeover = true;
+    // Even if a question is still open at handback, Claude should read it again.
+    for (const tab of host.tabs()) if (tab.dialog) delete tab.dialog.token;
+    pointerAway();
+  }
+
   function answerHandoff(id, answer) {
     if (!handoff || handoff.id !== id) return;
     const done = handoff.done;
@@ -2614,8 +2806,7 @@ export function createBrowserAgent({
       host.ask('show');
       const answer = await new Promise((resolve) => {
         handoff = { id: `h${++serial}`, text: text.slice(0, 300), tab: tab.id, done: resolve };
-        takeover = true;
-        pointerAway();
+        takeOver();
         changed();
         setTimeout(() => resolve('waiting'), HANDOFF_WAIT_MS).unref?.();
         signal?.addEventListener('abort', () => resolve('waiting'), { once: true });
@@ -2634,6 +2825,7 @@ export function createBrowserAgent({
       // is attached to its page.
       if (tab.url) await gate(siteOf(tab.url));
       const now = await sessionOf(tab);
+      if (now.dialog) return textResult(dialogNote(now));
       await settle(now);
       return textResult(`The user says it is done.\n\n${await snapshotText(now)}${notesOf(now)}`);
     });
@@ -2671,8 +2863,8 @@ export function createBrowserAgent({
     // The user takes the browser: Claude's steps wait. Handing it back lets them go on.
     setTakeover(on) {
       if (handoff) return;
-      takeover = !!on;
-      if (takeover) pointerAway();
+      if (on) takeOver();
+      else takeover = false;
       changed();
     },
     answerHandoff,

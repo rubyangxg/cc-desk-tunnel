@@ -1,10 +1,14 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { once } from 'node:events';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
-import { startBrowser, startSite } from './browser-helpers.ts';
-import { connectionDirectory, send, settled } from './helpers.ts';
+import { returned, startBrowser, startSite } from './browser-helpers.ts';
+import { connectionDirectory, screenshots, send, settled } from './helpers.ts';
 import type { Browser, Site, ToolResult } from './browser-helpers.ts';
+import { defaultCertificate } from '../../server/test/fixtures/web-certificates.ts';
 
 // The built-in browser as the user has it: the panel beside the conversation. Its address bar, tabs and menus,
 // the questions Claude's use of it puts to the user there, and the settings page. What is checked is that each
@@ -104,6 +108,14 @@ const ofPointer = <T>(address: string, code: string) =>
     [address, code] as const,
   ) as Promise<T>;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+// A new tab of the panel, turned to an empty page of the browser.
+async function newWebTab() {
+  await page.locator('.side-new-tab').click();
+  await page
+    .getByRole('region', { name: '新标签页' })
+    .getByRole('button', { name: /^浏览器/ })
+    .click();
+}
 // The last call of the browser the window was told of, and a way to tell the window more (see beforeAll).
 let toldOf: any = null;
 let tellWindow: (message: string) => void = () => {};
@@ -144,7 +156,8 @@ test.beforeAll(async () => {
   await page.getByRole('button', { name: `新建会话 · ${project}`, exact: true }).click();
   await expect(page.locator('.session-row.selected strong')).toHaveText('新会话');
   await page.locator('.titlebar .files-toggle').click();
-  await page.locator('.file-panel-head .browser-mode-toggle').click();
+  // The panel turned to the browser, as a page opened from elsewhere turns it; no tab is opened for it.
+  await browser.user('show', '');
   await expect(page.locator('.browser-panel')).toBeVisible();
   // Where files come down to: a folder of the test's, chosen as the user would (the dialog answered here).
   await choose(downloads);
@@ -159,7 +172,7 @@ test.afterAll(async () => {
 test('an address typed in is gone to, in an empty tab and in one that has a page; back, forward, reload', async () => {
   await expect(page.locator('.browser-start')).toBeVisible();
   await go(`${site.origin}/`);
-  await expect(page.locator('.browser-tab-title')).toHaveText('Site Panel');
+  await expect(page.locator('.browser-tab-group .browser-tab-title')).toHaveText('Site Panel');
   await expect(page.locator('.browser-start')).toHaveCount(0);
   await expect.poll(activeUrl).toBe(`${site.origin}/`);
   // The page itself is in the window, where the panel leaves room for it.
@@ -249,8 +262,8 @@ test('the suggestions of the address bar: chosen with the arrows, and gone when 
 test('tabs: a new one, turning to another, closing; a window a page opens is one more', async () => {
   const tabs = page
     .getByRole('group', { name: '标签页', exact: true })
-    .locator('.browser-tab-title');
-  await page.locator('.browser-new-tab').click();
+    .locator('.browser-tab-group .browser-tab-title');
+  await newWebTab();
   await expect(tabs).toHaveCount(2);
   await expect(page.locator('.browser-start')).toBeVisible();
   await go(`${site.origin}/signin`);
@@ -345,6 +358,67 @@ test('the words found in a page are let go when the user turns to another tab', 
   await expect.poll(async () => (await activeTab()).id).toBe(searched);
 });
 
+test('a page whose certificate is not trusted is warned of as a browser does, gone on to, and warned of again', async () => {
+  const server = createServer(defaultCertificate, (_request, response) =>
+    response.end('<title>Untrusted</title>'),
+  ).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const pictures = resolve(screenshots, 'browser-certificate');
+  mkdirSync(pictures, { recursive: true });
+  const shoot = async (name: string, target = page.locator('.browser-panel')) => {
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await target.screenshot({ path: resolve(pictures, `${name}-${scheme}.png`) });
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  };
+  try {
+    // A host name exercises the HSTS check as well, unlike an IP literal.
+    await go(`https://localhost:${(server.address() as AddressInfo).port}/`);
+    // The warning, its error, and behind “Advanced” the way on: the address is of this network's own.
+    const message = page.locator('.browser-certificate-warning');
+    await expect(message).toContainText('你的连接不是私密连接');
+    await expect(page.locator('.browser-not-secure.refused')).toHaveText('不安全');
+    // Claude's permission must not give an unsafe page a green check.
+    await expect(page.locator('.browser-site-chip')).toHaveClass(/insecure/);
+    await expect(page.locator('.browser-site-chip .lucide-shield-check')).toHaveCount(0);
+    await shoot('1-warning');
+    await message.getByRole('button', { name: '高级', exact: true }).click();
+    await expect(message).toContainText('NET::ERR_CERT_AUTHORITY_INVALID');
+    const proceed = message.getByRole('button', { name: /^继续前往 .*（不安全）$/ });
+    await expect(proceed).toBeVisible();
+    await shoot('2-advanced');
+    await proceed.click();
+    await expect(message).toHaveCount(0);
+    await expect.poll(async () => (await activeTab()).title).toBe('Untrusted');
+    // Beside the address the page is said not to be safe; its information says why, with the certificate.
+    const notSecure = page.locator('.browser-not-secure.passed');
+    await expect(notSecure).toHaveText('不安全');
+    await shoot('3-address', page.locator('.browser-address'));
+    await notSecure.click();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: '连接不安全' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: '重新启用警告' })).toBeVisible();
+    await shoot('4-menu');
+    await menu.getByRole('menuitem', { name: /连接不安全/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('证书无效');
+    await expect(dialog).toContainText('CC Desk Tunnel TEST ONLY default');
+    await shoot('5-certificate', dialog);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // Warned of again, as at first.
+    await notSecure.click();
+    await page.getByRole('menuitem', { name: '重新启用警告' }).click();
+    await expect(message).toContainText('你的连接不是私密连接');
+    await expect(page.locator('.browser-not-secure.passed')).toHaveCount(0);
+    await expect(page.locator('.browser-not-secure.refused')).toHaveText('不安全');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test('a page that cannot be opened says so, and a typed address leads on from there', async () => {
   await go('http://127.0.0.1:9/');
   await expect(page.locator('.browser-message')).toContainText('打不开这个网页');
@@ -432,9 +506,11 @@ test('the files of this computer are asked about each time: the question offers 
 });
 
 test('the shield in the address bar says how the site stands with Claude, and changes it', async () => {
-  // Claude's tabs open behind the one the user is looking at: the user turns to the one on the third site.
-  await page.getByRole('tab', { name: 'Site Third' }).last().click();
-  await expect.poll(activeUrl).toBe(`${third.origin}/next`);
+  // The test must work when selected on its own as well as after the access prompts.
+  await browser.user('setSite', third.origin, 'allow');
+  const opened = await browser.claude('open', { url: third.origin + '/next', newTab: true });
+  await browser.user('select', /^Tab (\S+)/.exec(opened.text)![1]);
+  await expect.poll(activeUrl).toBe(third.origin + '/next');
   const chip = page.getByRole('button', { name: 'Claude 能否使用这个站点' });
   await expect(chip).toHaveClass(/access-allow/);
   await chip.click();
@@ -487,6 +563,48 @@ test('a step Claude hands to the user is asked above the page, and answered ther
   await expect(notice).toContainText('请付款');
   await notice.getByTitle('不做').click();
   expect((await declined).text).toBe('The user declined to do this. Ask them how to go on.');
+});
+
+test('a page’s alert or confirm is shown over the page, and answered there; elsewhere a dot says it waits', async () => {
+  await go(`${site.origin}/ask`);
+  await expect.poll(activeUrl).toBe(`${site.origin}/ask`);
+  const ask = () =>
+    browser.inTab(
+      `${site.origin}/ask`,
+      `setTimeout(() => document.getElementById('ask').click()); 0`,
+    );
+  const asked = page.getByRole('alertdialog', { name: `${new URL(site.origin).host} 显示` });
+  await ask();
+  await expect(asked).toContainText('Proceed?');
+  const tab = page.locator(`.browser-tab[data-tab="${(await activeTab()).id}"]`);
+  for (const name of ['文件', '后台任务']) {
+    await page.getByRole('tab', { name, exact: true }).click();
+    await expect(tab.locator('.browser-dialog-dot')).toBeVisible();
+    await tab.click();
+    await expect(asked).toContainText('Proceed?');
+  }
+  await asked.getByRole('button', { name: '取消' }).click();
+  await expect(asked).toHaveCount(0);
+  await expect.poll(async () => (await activeTab()).title).toBe('no');
+  // With the panel closed, the title bar says so; opened again, the question is there.
+  const toggle = page.locator('.titlebar .files-toggle');
+  await toggle.click();
+  await ask();
+  await expect(toggle.locator('.browser-dialog-dot')).toBeVisible();
+  await toggle.click();
+  await asked.getByRole('button', { name: '确定' }).click();
+  await expect.poll(async () => (await activeTab()).title).toBe('yes');
+  await expect(toggle.locator('.browser-dialog-dot')).toHaveCount(0);
+  const composer = page.getByRole('textbox', { name: '消息' });
+  await composer.click();
+  await browser.inTab(site.origin + '/ask', "setTimeout(() => confirm('x'.repeat(100000))); 0");
+  await expect(asked.locator('p')).toHaveText('x'.repeat(2000) + '…');
+  await expect(composer).toBeFocused();
+  await expect(asked.getByRole('button', { name: '确定' })).toBeInViewport({ ratio: 1 });
+  const cancel = asked.getByRole('button', { name: '取消' });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await cancel.click();
+  await expect(asked).toHaveCount(0);
 });
 
 test('the browser comes into view when Claude of the session in view sets to work in it, once a turn', async () => {
@@ -579,6 +697,58 @@ test('the browser comes into view when Claude of the session in view sets to wor
   await expect(panel).toBeVisible();
 });
 
+test('the dot that says Claude is at work stands still, but for a moment as it starts after a pause', async () => {
+  test.setTimeout(60_000);
+  const toggle = page.locator('.titlebar .files-toggle');
+  const dot = page.locator('.titlebar .browser-pulse');
+  const working = (ms: number) => browser.run(`await sleep(${ms}); return 'done';`);
+  // The dot's animations, its ring's among them: whether each is going on, and whether it would end.
+  const animations = () =>
+    dot.evaluate((element) =>
+      element.getAnimations({ subtree: true }).map((item) => ({
+        running: item.playState === 'running',
+        endless: item.effect?.getTiming().iterations === Infinity,
+      })),
+    );
+  await toggle.click();
+  await expect(page.locator('.browser-panel')).toBeHidden();
+  // Claude starts after a pause: a ring spreads from the dot, and stops.
+  // Only the renderer's Date.now measures the pause. Keep frames and the real browser running.
+  const restoreTime = await page.evaluateHandle(() => {
+    const now = Date.now;
+    Date.now = () => now() + 20_500;
+    return () => {
+      Date.now = now;
+    };
+  });
+  let first: ReturnType<typeof working>;
+  try {
+    first = working(4000);
+    await expect(dot).toBeVisible();
+    await expect(dot).toHaveClass(/fresh/);
+  } finally {
+    await restoreTime.evaluate((restore) => restore());
+    await restoreTime.dispose();
+  }
+  const ring = await animations();
+  expect(ring.length).toBeGreaterThan(0);
+  expect(ring.some((item) => item.endless)).toBe(false);
+  await expect
+    .poll(async () => (await animations()).filter((item) => item.running).length, { timeout: 3500 })
+    .toBe(0);
+  await expect(dot).toBeVisible();
+  await first;
+  await expect(dot).toHaveCount(0);
+  // Its next call soon after: the dot comes back still.
+  const next = working(1500);
+  await expect(dot).toBeVisible();
+  await expect(dot).not.toHaveClass(/fresh/);
+  expect(await animations()).toEqual([]);
+  await next;
+  await toggle.click();
+  await expect(page.locator('.browser-panel')).toBeVisible();
+});
+
 // The frames of the user's view of the page at `address` while `step` runs, as how many show Claude's colour in
 // `box` (page pixels), of how many.
 async function framesWith(address: string, box: Box, step: () => Promise<unknown>, ms = 900) {
@@ -658,8 +828,8 @@ test('Claude’s click is seen to press where it lands, and is waited for only w
     address,
     `[0, 1, 2].map((step) => window.__ccdtPointer.press(200, 150, 'left', step === 2))`,
   );
-  expect(waits[0]).toBeGreaterThanOrEqual(70);
-  expect(waits[1]).toBeGreaterThanOrEqual(waits[0]! + 150);
+  expect(waits[0]).toBeGreaterThanOrEqual(80);
+  expect(waits[1]).toBeGreaterThanOrEqual(waits[0]! + 250);
   expect(waits[2]).toBe(0);
   await browser.run(`await emulate({ reducedMotion: 'reduce' });`, { tab: mine });
   await sleep(600);
@@ -731,6 +901,57 @@ test('Claude’s pictures leave its pointer out, and the user still sees it', as
   expect(await claudePixels(picture, { x: 0, y: 0, width: 2000, height: 2000 })).toBe(0);
   await browser.inTab(address, `fetch('/go'); 'asked'`);
   await again;
+});
+
+test('a page still loading is worked as quickly as a loaded one; Claude’s pointer comes once it has loaded', async () => {
+  // Electron runs nothing in a page that is still loading: a pointer waited for there held every click until
+  // the call was given up. The same steps on a page that has loaded, and on one a script of which never comes.
+  const worked = async (query: string) => {
+    const opened = await browser.claude('open', {
+      url: `${site.origin}/loading${query}`,
+      newTab: true,
+    });
+    const tab = /^Tab (\S+)/.exec(opened.text)![1]!;
+    await browser.user('select', tab);
+    const result = await browser.run(
+      `const start = Date.now();
+       await click('#press'); await hover('#press'); await page.click('#press'); await page.mouse.move(20, 20);
+       return [Date.now() - start, await page.evaluate(() => document.readyState), await text('#said')];`,
+      { tab, timeout: 15 },
+    );
+    expect(result.error, result.text).toBe(false);
+    const pictured = await browser.run(`await screenshot();`, { tab, timeout: 15 });
+    expect(pictured.pictures, pictured.text).toBe(1);
+    await browser.user('close', tab);
+    return returned<[number, string, string]>(result);
+  };
+  const [loaded, ...done] = await worked('');
+  expect(done).toEqual(['complete', 'pressed 2']);
+  const [loading, ...doneToo] = await worked(`?hang&to=${encodeURIComponent(second.origin)}`);
+  expect(doneToo).toEqual(['interactive', 'pressed 2']);
+  expect(loading).toBeLessThan(loaded + 2000);
+
+  // A script that comes a few seconds late: clicked while the page loads, the pointer is drawn where Claude
+  // clicked once it has loaded.
+  const late = `${site.origin}/loading?late=5000&to=${encodeURIComponent(second.origin)}`;
+  const opened = await browser.claude('open', { url: late, newTab: true });
+  const tab = /^Tab (\S+)/.exec(opened.text)![1]!;
+  await browser.user('select', tab);
+  const clicked = await browser.run(
+    `await click('#press');
+     const box = await (await page.$('#press')).boundingBox();
+     return [await page.evaluate(() => document.readyState), box];`,
+    { tab },
+  );
+  const [state, box] = returned<[string, Box]>(clicked);
+  expect(state).toBe('interactive');
+  const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  await expect
+    .poll(async () => claudePixels(await seenByUser(late), { ...point, width: 40, height: 40 }), {
+      timeout: 15_000,
+    })
+    .toBeGreaterThan(15);
+  await browser.user('close', tab);
 });
 
 // Pictures for a person to look at, kept on this machine, twice the size: a part of a picture of the page (page pixels), or the
@@ -817,7 +1038,20 @@ test('Claude’s pointer rests where it last was between steps, and the next ste
   });
   const clicks = async () =>
     Number(await browser.inTab(address, `document.getElementById('under').dataset.clicks || 0`));
-  // Fewer than 3 of Claude's colour is none of it: the edges of the page's own text have a few.
+  // What the page's own text gives of Claude's colour, before Claude's pointer is there: the edges of its letters
+  // have some, more where the system draws text in coloured subpixels. Two more than that is none of Claude's.
+  // The layout query above can return before the first frame with the new text.
+  // Sampling the previous blank frame makes subpixel text look like a cursor.
+  await browser.inTab(
+    address,
+    'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+  );
+  const plain = await seenByUser(address);
+  const none = async (box: Box) => (await claudePixels(plain, box)) + 2;
+  const textPictured = await claudePixels(
+    picturesOf(await browser.claude('screenshot', { tab: mine }))[0]!,
+    around(from),
+  );
 
   // While the step works, the arrow and its name.
   const working = browser.run(`await page.mouse.click(${from.x}, ${from.y}); await sleep(1500);`, {
@@ -830,10 +1064,16 @@ test('Claude’s pointer rests where it last was between steps, and the next ste
   await working;
   expect(await clicks()).toBe(1);
   // After it, and well after the time it once faded out in: the arrow rests where it clicked, its name gone.
+  // Keep the observation past the old fade-out time: a pointer that disappears
+  // together with the label would otherwise pass the first moment it is sampled.
   await sleep(1600);
+  const nameLimit = await none(name(from));
+  await expect
+    .poll(async () => claudePixels(await seenByUser(address), name(from)))
+    .toBeLessThanOrEqual(nameLimit);
   const resting = await seenByUser(address);
   expect(await claudePixels(resting, arrow(from))).toBeGreaterThan(15);
-  expect(await claudePixels(resting, name(from))).toBeLessThan(3);
+  expect(await claudePixels(resting, name(from))).toBeLessThanOrEqual(nameLimit);
   await keepPicture('resting-light', [resting], around(from));
   // It takes no click: the user's lands on the page beneath it.
   await browser.application.evaluate(
@@ -862,7 +1102,9 @@ test('Claude’s pointer rests where it last was between steps, and the next ste
   await expect.poll(clicks).toBe(2);
   // Claude's pictures are without it.
   const look = await browser.claude('screenshot', { tab: mine });
-  expect(await claudePixels(picturesOf(look)[0]!, around(from))).toBeLessThan(3);
+  expect(await claudePixels(picturesOf(look)[0]!, around(from))).toBeLessThanOrEqual(
+    textPictured + 2,
+  );
   expect(await claudePixels(await seenByUser(address), arrow(from))).toBeGreaterThan(15);
 
   // The next step glides from where it rests: on the way, it is seen between the two places.
@@ -877,9 +1119,10 @@ test('Claude’s pointer rests where it last was between steps, and the next ste
   );
   const seen: number[] = [];
   for (const frame of glide) seen.push(await claudePixels(frame, between));
+  const noneBetween = await none(between);
   expect(
-    seen.some((count) => count > 2),
-    seen.join(' '),
+    seen.some((count) => count > noneBetween),
+    `${seen.join(' ')} (the page alone: ${noneBetween - 2})`,
   ).toBe(true);
   // A sheet of the frames, from the first that moved to the last.
   const band = {
@@ -892,7 +1135,10 @@ test('Claude’s pointer rests where it last was between steps, and the next ste
 
   // Gone while the user has the browser; back at Claude's next step, where it was.
   await browser.user('takeover', true);
-  await expect.poll(async () => claudePixels(await seenByUser(address), arrow(to))).toBeLessThan(3);
+  const noneThere = await none(arrow(to));
+  await expect
+    .poll(async () => claudePixels(await seenByUser(address), arrow(to)))
+    .toBeLessThanOrEqual(noneThere);
   await browser.user('takeover', false);
   await browser.claude('snapshot', { tab: mine, limit: 300 });
   await expect
@@ -944,7 +1190,7 @@ test('the tab strip keeps the user’s tabs and Claude’s apart, each in its or
   await expect(claudes.locator('.browser-tab-mark')).toHaveAttribute('title', 'Claude 的标签页');
   // A tab the user opens is theirs, whichever tab is in view.
   await claudes.locator('.browser-tab').first().click();
-  await page.locator('.browser-new-tab').click();
+  await newWebTab();
   await expect(mine).toHaveText(['Site Third', '新标签页']);
   await expect(claude).toHaveText(['Site Panel', 'Site Second']);
   // The tab Claude works on says so, in its group.
@@ -952,20 +1198,66 @@ test('the tab strip keeps the user’s tabs and Claude’s apart, each in its or
   await expect(claudes.locator('.browser-tab.claude .browser-tab-title')).toHaveText('Site Panel');
   await working;
 
-  // A strip with no room for all: each group keeps its place, and the one that has too many scrolls.
+  // A strip with no room for all: the tabs narrow to their icons, each group keeps its place, and the one that
+  // has too many scrolls. `+` stays in view after them; the panel's own buttons are where they were.
+  const panelButtons = page.locator('.side-tabs > .grow ~ *');
+  const placesOf = () =>
+    panelButtons.evaluateAll((all) =>
+      all.map((item) => Math.round(item.getBoundingClientRect().x)),
+    );
+  const places = await placesOf();
+  expect(places).toHaveLength(3);
   const many: string[] = [];
   for (let count = 0; count < 24; count += 1) many.push(await browser.user<string>('open', ''));
-  const head = (await page.locator('.browser-head').boundingBox())!;
-  const group = (await claudes.boundingBox())!;
-  expect(group.width).toBeGreaterThan(60);
-  expect(group.x + group.width).toBeLessThanOrEqual(head.x + head.width);
-  await expect(page.locator('.browser-new-tab')).toBeInViewport();
+  const head = page.locator('.side-tabs');
+  const fits = async () => {
+    const row = (await head.boundingBox())!;
+    const group = (await claudes.boundingBox())!;
+    expect(group.x + group.width).toBeLessThanOrEqual(row.x + row.width);
+    const tabs = (await strip.boundingBox())!;
+    const add = (await page.locator('.side-new-tab').boundingBox())!;
+    expect(tabs.x + tabs.width).toBeLessThanOrEqual(add.x + 1);
+    await expect(page.locator('.side-new-tab')).toBeInViewport({ ratio: 1 });
+    for (const button of await panelButtons.all())
+      await expect(button).toBeInViewport({ ratio: 1 });
+    await expect(strip.locator('.browser-tab.active')).toBeInViewport({ ratio: 1 });
+  };
+  await expect.poll(placesOf).toEqual(places);
+  await fits();
+  expect((await claudes.boundingBox())!.width).toBeGreaterThan(60);
+  expect(
+    (await strip.locator('.browser-tab-group.mine .browser-tab').first().boundingBox())!.width,
+  ).toBeLessThan(40);
   expect(
     await strip
       .locator('.browser-tab-group.mine')
       .evaluate((element) => element.scrollWidth > element.clientWidth),
   ).toBe(true);
+  const pictures = resolve(screenshots, 'side-tabs');
+  mkdirSync(pictures, { recursive: true });
+  await page.screenshot({ path: resolve(pictures, 'many-tabs.png') });
+  // The panel at its narrowest: still the files, the tab in view, `+` and the panel's buttons.
+  const wide = (await head.boundingBox())!.width;
+  const resizer = page.locator('.file-resizer');
+  const dragTo = async (x: number) => {
+    const from = (await resizer.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(x, from.y + 60, { steps: 4 });
+    await page.mouse.up();
+  };
+  const wideAt = (await resizer.boundingBox())!;
+  await dragTo(wideAt.x + wide);
+  await expect.poll(async () => Math.round((await head.boundingBox())!.width)).toBeLessThan(300);
+  await fits();
+  await expect(page.getByRole('tab', { name: '文件', exact: true })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: resolve(pictures, 'many-tabs-narrow.png') });
   for (const id of many) await browser.user('close', id);
+  await page.screenshot({ path: resolve(pictures, 'few-tabs-narrow.png') });
+  await dragTo(wideAt.x + wideAt.width / 2);
+  await expect
+    .poll(async () => Math.round((await head.boundingBox())!.width))
+    .toBe(Math.round(wide));
   await expect(mine).toHaveText(['Site Third', '新标签页']);
 
   // Closed from Claude's group, the tab beside it in that group is shown; from the user's, one of theirs.
@@ -1003,13 +1295,13 @@ test('the tab strip is one stop of the keyboard: the arrows go across both group
   await browser.user('select', two);
   const active = async () => (await browser.state()).active;
   await expect.poll(active).toBe(two);
-  // Two lists of tabs, the user's and Claude's; the button for a new tab is in neither.
+  // Two lists of pages, the user's and Claude's, after the panel's own; the button for a new tab is in none.
   const strip = page.getByRole('group', { name: '标签页', exact: true });
   await expect(strip.getByRole('tablist', { name: '你的标签页' }).getByRole('tab')).toHaveCount(2);
   await expect(
     strip.getByRole('tablist', { name: 'Claude 的标签页' }).getByRole('tab'),
   ).toHaveCount(1);
-  await expect(page.getByRole('tablist').locator('.browser-new-tab')).toHaveCount(0);
+  await expect(page.getByRole('tablist').locator('.side-new-tab')).toHaveCount(0);
   // One stop of the Tab key: the tab in view. The ✕ of each tab is not one.
   await expect(strip.locator('[tabindex="0"]')).toHaveCount(1);
   const selected = strip.getByRole('tab', { selected: true });
@@ -1019,19 +1311,22 @@ test('the tab strip is one stop of the keyboard: the arrows go across both group
   const window = await browser.application.browserWindow(page);
   await window.evaluate((shown) => shown.webContents.focus());
   await selected.focus();
-  // From the user's last tab to Claude's first, round to the first, and back.
+  // From the user's last tab to Claude's first, round past the end to the panel's first tab, the files, and back.
+  const files = strip.getByRole('tab', { name: '文件', exact: true });
   for (const [key, to] of [
     ['ArrowRight', claudes],
-    ['ArrowRight', one],
+    ['ArrowRight', 'files'],
     ['ArrowLeft', claudes],
-    ['Home', one],
+    ['Home', 'files'],
     ['End', claudes],
     ['ArrowLeft', two],
   ] as const) {
     await page.keyboard.press(key);
-    await expect.poll(active).toBe(to);
-    await expect(strip.locator(`[data-tab="${to}"]`)).toBeFocused();
-    await expect(strip.locator(`[data-tab="${to}"]`)).toHaveAttribute('tabindex', '0');
+    const tab = to === 'files' ? files : strip.locator(`[data-tab="${to}"]`);
+    if (to === 'files') await expect(page.locator('.browser-panel')).toHaveCount(0);
+    else await expect.poll(active).toBe(to);
+    await expect(tab).toBeFocused();
+    await expect(tab).toHaveAttribute('tabindex', '0');
   }
   // Delete closes the tab, and the keyboard goes on with the one shown in its place.
   await page.keyboard.press('Delete');

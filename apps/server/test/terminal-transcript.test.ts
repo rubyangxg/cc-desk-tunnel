@@ -235,6 +235,17 @@ test('the record is read as the CLI writes it, and a turn shows part by part as 
   const none = new RecordReader(join(directory, 'none.jsonl'));
   assert.deepEqual(none.read(), []);
   assert.equal(none.offset, 0);
+  // A title the record gains (the CLI's own, a /rename) is told of once, for the session's title to be read anew.
+  const titled = join(directory, 'titled.jsonl');
+  writeFileSync(
+    titled,
+    line({ type: 'custom-title', customTitle: '终端里起的名字', sessionId: 's' }),
+  );
+  const names = new RecordReader(titled);
+  assert.equal(names.named(), false);
+  names.read();
+  assert.equal(names.named(), true);
+  assert.equal(names.named(), false);
 
   // A question and the first parts of the answer, with a line the CLI is still writing.
   const rest = replied('a3', 'msg_2', [{ type: 'text', text: '有一个文件' }], '5m');
@@ -584,6 +595,35 @@ test('the terminal settings add the hooks to the provider settings, readable onl
     ANTHROPIC_BASE_URL: 'https://example.test',
     CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '150000',
   });
+});
+
+test('the terminal settings let the CLI read the help, beside the provider’s own permission rules', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'cc-desk-tunnel-terminal-help-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const provider = join(directory, 'provider.json');
+  writeFileSync(provider, JSON.stringify({ permissions: { allow: ['Bash(git status)'] } }));
+  const settings = join(directory, 'terminal.json');
+  const hooks = join(directory, 'terminal.hooks');
+  const write = (help?: string) => {
+    terminalSettings(
+      settings,
+      hooks,
+      provider,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      help,
+    );
+    return JSON.parse(readFileSync(settings, 'utf8'));
+  };
+  assert.deepEqual(write('/app/apps/server/help').permissions, {
+    allow: ['Bash(git status)', 'Read(//app/apps/server/help/**)'],
+  });
+  assert.deepEqual(write().permissions, { allow: ['Bash(git status)'] });
+  writeFileSync(provider, '{}');
+  assert.equal(write().permissions, undefined);
 });
 
 test("the terminal status line keeps what the CLI hands it, and still shows the user's own", (t) => {
@@ -977,8 +1017,14 @@ test('a change to a watched file is noticed, also in a folder not there yet and 
   const stop = watchPath(path, 60_000, () => changes++);
   t.after(stop);
   writeFileSync(path, '1');
-  appendFileSync(path, '2');
-  await until(() => changes > 0, 'the change of the file');
+  // Written again until one write is noticed: on macOS the system starts telling of changes a moment after it is
+  // asked to, and what is written before that goes untold.
+  await until(() => {
+    appendFileSync(path, '2');
+    return changes > 0;
+  }, 'the change of the file');
+  // What is still to be told of those writes comes first, so that what is counted next is the rename's.
+  await new Promise((resolve) => setTimeout(resolve, 200));
   const seen = changes;
   writeFileSync(`${path}.new`, '3');
   renameSync(`${path}.new`, path);

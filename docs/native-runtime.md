@@ -4,9 +4,11 @@
 
 ## 本体与外层
 
-本项目按固定版本从官方 npm 安装 `@anthropic-ai/claude-code`（当前 2.1.321）。不改写 CLI、替换内部工具或注入代码；自动与手动审批均交给原生处理。
+本项目按固定版本从官方 npm 安装 `@anthropic-ai/claude-code`（当前 2.1.346）。不改写 CLI、替换内部工具或注入代码；自动与手动审批均交给原生处理。
 
-外层采用官方 Agent SDK 0.3.321，指定 `pathToClaudeCodeExecutable`，经官方双向 stream-json / stdio 控制接口传递用户输入、公开事件、审批与取消。SDK 自身使用真实 `CLAUDE_CODE_ENTRYPOINT=sdk-ts`、版本标记与 `--permission-prompt-tool stdio`；这是原生 stdio 请求 / 回复入口，不是 MCP 工具。没有伪装成交互式终端，也没有覆盖官方标记。
+外层采用官方 Agent SDK 0.3.346，指定 `pathToClaudeCodeExecutable`，经官方双向 stream-json / stdio 控制接口传递用户输入、公开事件、审批与取消。SDK 自身使用真实 `CLAUDE_CODE_ENTRYPOINT=sdk-ts`、版本标记与 `--permission-prompt-tool stdio`；这是原生 stdio 请求 / 回复入口，不是 MCP 工具。没有伪装成交互式终端，也没有覆盖官方标记。
+
+给 CLI 的设置和设备上的 MCP 服务器都经命令行（`--settings`、`--mcp-config`）交给它，显式设 `settingsDelivery` 与 `mcpServersDelivery` 为 `argv`。SDK 0.3.346 默认把 MCP 服务器经 stdin 交给 CLI，设置将来也会默认改走 stdin，而这要求 CLI 2.1.326 / 2.1.327 及以后；用户在“自定义 Claude Code 版本”里装的更旧版本收到这种方式会起不来（2.1.321 实测：带 MCP 的会话报 “too old to read MCP servers over stdin” 后结束）。命令行上的内容同机的其他系统用户可以读到：服务端自己放进去的设置不含凭据（API key 经环境变量交给 CLI，见 [API key](#api-key)），MCP 部分只有回环地址、项目路径和会话 ID；提供方配置文件（`CLAUDE_SETTINGS_PATH`）里写的东西会原样上命令行，与之前相同。
 
 模型列表来自 CLI 初始化，桌面端不维护型号名单。CLI 按账号和提供方使用官方动态目录或内置目录；SDK 的 `supportedModels()` 返回初始化快照。空闲时“刷新模型列表”启动新的 CLI 读取状态。动态目录可带来新型号，内置目录和能力支持仍随 CLI 版本更新。
 
@@ -37,7 +39,7 @@
 
 压缩只把消息历史改写成摘要，不涉及系统提示词。一轮运行中途发生自动压缩时，这一轮余下的部分仍用旧的系统提示词，摘要不保证保留那段说明；从下一轮起系统提示词已是新路径。这一情形和 Claude 对说明的遵循都尚未在真实会话中核对。
 
-Linux 工作目录（见下文“上下文的权威”）在会话有了原生上下文以后不再改变：CLI 只在会话所在的工作目录里找得到它的历史，本项目又不搬动原生记录。所以聊过的会话移到另一个项目、换到另一台电脑或分叉到别处以后，仍沿用原项目的工作目录，自动记忆和项目级设置也还是原项目的；新项目的记忆从那里新建的会话开始。这与 Codex、opencode 移动会话时历史留在原处的做法一致。还没有原生上下文的会话随移动换到新项目的目录。项目菜单的“更改文件夹”是整个项目换位置，工作目录跟着项目走，原有记忆不丢；新位置已有自己的工作目录时，各会话的历史仍留在原处。
+Linux 工作目录（见下文“上下文的权威”）在会话有了原生上下文以后不再改变：CLI 只在会话所在的工作目录里找得到它的历史，本项目又不搬动原生记录。所以聊过的会话移到另一个项目、换到另一台电脑或分叉到别处以后，仍沿用原项目的工作目录，项目级设置也还是原项目的；自动记忆在新项目与别的项目共用记忆时改用共用的（见下文“同一项目的记忆”），否则也还是原项目的。这与 Codex、opencode 移动会话时历史留在原处的做法一致。还没有原生上下文的会话随移动换到新项目的目录。项目菜单的“更改文件夹”是整个项目换位置，工作目录跟着项目走，原有记忆不丢；新位置已有自己的工作目录时，各会话的历史仍留在原处。
 
 ## 上下文的权威
 
@@ -49,14 +51,16 @@ Linux 工作目录（见下文“上下文的权威”）在会话有了原生�
 
 Claude Code 原生存储是模型会话上下文的唯一权威，包含原生消息链、工具结果、压缩记录与原生长期记忆。Linux 普通用户的原生配置目录由 CLI 决定（默认 `~/.claude/`）；本项目不改写 JSONL（终端会话只读它新写的行来显示），不在 Windows 自建上下文管理器，也不用 UI transcript 重新拼历史提示词。
 
-- 每个账号片段绑定独立 native session ID。Linux cwd 按账号和项目分配：一台设备上的一个项目目录对应 `PROXY_DATA_DIR/native/<root>/`，同一账号下该项目的新会话共用它，如同在本机项目目录里使用 Claude Code，原生的会话历史、自动记忆和项目级设置因此按项目共享。没有项目的普通会话各有自己的文件夹，也就各有一个目录。对应关系记在 `sessions.sqlite` 的 `native_roots`（默认账号）和 `account_native_roots`（其他账号）表里，项目路径按 Windows 不区分大小写、两种分隔符等同的规则比较；会话记下自己的 `nativeRoot`。已有会话保留原 `nativeRoot`，没有记录时仍使用 `native/<会话 ID>/`，照常恢复，不迁移。
+- 每个代理会话绑定同一个 native session ID。Linux cwd 按项目分配：一台设备上的一个项目目录对应 `PROXY_DATA_DIR/native/<root>/`，该项目的会话共用它，如同在本机项目目录里使用 Claude Code，原生的会话历史、自动记忆和项目级设置因此按项目共享。没有项目的普通会话各有自己的文件夹，也就各有一个目录。对应关系记在 `sessions.sqlite` 的 `native_roots` 表里，项目路径按 Windows 不区分大小写、两种分隔符等同的规则比较；会话记下自己的 `nativeRoot`。按项目分配之前建立的会话没有记下它，仍在 `native/<会话 ID>/`，照常恢复，不迁移。
+- 项目由服务端登记：`sessions.sqlite` 的 `projects` 表按设备和路径（与 `native_roots` 同一个键）记下用户的项目、显示名称和加入的先后，经 `ready` 与 `projects` 消息发给每个窗口，各台电脑、浏览器和 `ccdt` 看到的是同一份，离线电脑的项目也在其中。会话所在的设备和文件夹登记为项目，它就属于这个项目，否则是普通会话。在一个文件夹里新建（普通会话除外）、移入或分叉会话时，这个文件夹随之登记；“添加项目”只登记。移除项目只删登记：文件夹、其中的会话和 `native/<root>/` 都留着，会话从此是普通会话；重新添加后它们回到项目里，Claude Code 的记忆也还在。登记表第一次建立时取自已有会话所在的文件夹，桌面为普通会话建的 `<日期>\<时间>` 文件夹和服务端自己的 `native/` 除外；客户端以前在本机保存的项目列表和名称，由升级时已有的每个连接第一次连上时交给自己的服务。
+- 同一项目的记忆：上面的工作目录按电脑和路径分，同一个项目在两台电脑上原本是两份自动记忆。项目可以属于一个记忆组，组的记忆在 `PROXY_DATA_DIR/memory/<组>/`；服务端启动会话的 CLI 时，若会话当前所在的项目属于某个组，或用户给这个会话选了某个项目的记忆，就在启动设置里写上 `autoMemoryDirectory`（对话经 SDK 的 `settings`，终端经生成的设置文件），不属于任何组的项目不加这一项。电脑上的客户端报告项目的 Git `origin` 地址（规范化后，不含用户名和密码），地址相同的项目自动成组；用户也可以在项目的“记忆…”里手动关联或取消，取消后用一份自己的副本，不再按地址自动并回去。加入时把项目原来的记忆只读地并进组里，原目录不动。表在 `sessions.sqlite` 的 `project_memory`，代码在 `apps/server/src/shared-memory.ts`；设计与取舍见[设计记录](research/shared-memory.md)。
 - 首轮 `sessionId`，后续 `resume`；显式 `persistSession: true`。即使每轮启动新 CLI 进程，原生上下文仍由同一 session 恢复。
 - 恢复前通过官方 `getSessionInfo` 检查原生记录存在；缺失则明确失败，不静默另开会话，不用代理事件假装恢复。
 - 运行结束通过官方接口确认记录已保存，并同步保存状态到 GUI。压缩由 CLI 执行，客户端只展示实际公开的压缩 / 状态事件。
 - SSH 配置里一台设备的每种 shell 一个主机名，另有 `device`。`device` 原样执行一条命令行（Windows 上由 cmd.exe 解析），scp / sftp 也用它；`device-pwsh`、`device-bash`（Windows 上的 Git Bash）、`device-zsh` 等是同一台设备加上一条固定的 `RemoteCommand`，把标准输入整段当作那种 shell 的脚本执行，UTF-8、保留退出码。提示词让 Claude 按脚本所用的 shell 把它用 here-document 送给对应的主机，脚本不经过任何一层命令行，不需要转义或编码，也没有长度限制；偏好的 shell 只是提示词里的一句话，两种都能用。就绪探测走设备一定有的那种 shell。PowerShell 自带的 `-Command -` 与 `-File -` 逐行处理标准输入，跨行的块会丢失，所以 `device-pwsh` 先读完整段再执行；Git Bash 前先把命令共用的无窗口控制台切到 UTF-8，脚本调用的 cmd、ping 等 Windows 程序才不按系统代码页（中文系统是 GBK）输出。
 - 每台设备另有一个固定的入口 `devices/<device-id>/`：端口和配置路径在设备在线及宽限期内不变，密钥随客户端每次启动更换，断线重连沿用；会话的 SSH 配置指向它，所以重连对正在运行的 CLI 没有任何可见变化，设备不在时新发起的命令在入口处等待（最长一分钟）。
 - 临时 SSH config / key 在 `connections/<connection-id>/`；断连回收这个目录，不碰 `native/` 下的工作目录、CLI 原生 transcript 或记忆。每个会话另有固定的 `session-ssh/<session-id>/`：`config` 先 `Include` 设备入口的配置，其余主机再读用户和系统自己的 ssh 配置（`ssh -F` 会替换掉它们）；`bin/` 里的 `ssh`、`scp`、`sftp` 只是带上 `-F config` 调用系统的同名程序，服务端把这个目录放在会话 CLI 的 PATH 最前面。于是 Claude 照常写 `ssh device-pwsh`，连其他主机也和普通 `ssh` 一样；提示词里不出现任何路径，重连和换连接都不改变它，模型侧的提示缓存保持有效。
-- 用户其他在线的电脑也在会话的 SSH 配置里：服务端在设备上线、下线或改名时重写 `devices/hosts` 与 `devices/list`，每台一组主机名 `device-<名字>` 及其各 shell 的 `device-<名字>-pwsh` 等，指向那台的固定入口；名字取设备名里的字母数字，取不出、或与 `device` 及其 shell、其他设备重名时，用设备 ID 的前六位区分。会话的 `bin/devices` 列出它们和各自的主机名，并标出哪台是本会话的电脑。提示词只多一句固定的话：`device` 总指本会话的电脑，用户说到其他电脑时用 `devices` 查，在那里只做用户要求的事，改动前先确认；设备的变化不进提示词，也就不影响提示缓存。这不是新的权限：服务端上的 Claude 本来就能读到各设备入口的配置，这样只是让它按用户的意思找得到、用得规范；审批照常由 Claude Code 自己做，访问其他电脑的命令在审批卡片上就是 `ssh device-<名字>…`。
+- 用户其他在线的电脑也在会话的 SSH 配置里：服务端在设备上线、下线或改名时重写 `devices/hosts` 与 `devices/list`，每台一组主机名 `device-<名字>` 及其各 shell 的 `device-<名字>-pwsh` 等，指向那台的固定入口；名字取设备第一次连上时主机名里的字母数字，取不出、或与 `device` 及其 shell、已有的其他设备重名时，用设备 ID 的前六位区分。主机名定下后记在服务端，之后设备换主机名、用户给它起名都不变，对话里写过的 `device-<名字>:路径` 一直有效。会话的 `bin/devices` 列出它们、用户起的名字和设备自己的主机名，以及各自的主机名，并标出哪台是本会话的电脑；`services`、`forward` 的 `--on` 也认用户起的名字和主机名。提示词只多一句固定的话：`device` 总指本会话的电脑，用户说到其他电脑时用 `devices` 查，在那里只做用户要求的事，改动前先确认；设备的变化不进提示词，也就不影响提示缓存。这不是新的权限：服务端上的 Claude 本来就能读到各设备入口的配置，这样只是让它按用户的意思找得到、用得规范；审批照常由 Claude Code 自己做，访问其他电脑的命令在审批卡片上就是 `ssh device-<名字>…`。
 
 代理 `PROXY_DATA_DIR/sessions.sqlite` 只是 GUI 事件、项目绑定、审批偏好与索引的展示镜像；Windows 只有有界会话内容缓存与草稿，打开会话按页拉取，不重放所有 token。镜像里一段输出只存一条；输出途中的片段只转发给正在看的窗口，不落盘。不应把“界面历史存在”当作“原生上下文存在”。
 
@@ -64,11 +68,11 @@ Claude Code 原生存储是模型会话上下文的唯一权威，包含原生�
 
 ## 登录方式
 
-桌面「设置 → 账号与额度」提供普通登录与 Setup token 登录两个入口。后者可以让服务端运行官方 `claude setup-token`，通过现有授权链接与回填代码流程生成令牌并自动保存（官方命令显示令牌后还要上报用量才退出，网络受阻时会久等，所以令牌一出现就取用，3 秒内没退出便结束它），也可以通过 `account.token` 直接粘贴已有令牌。两条路径都写入官方用户 `settings.json` 的 `env.CLAUDE_CODE_OAUTH_TOKEN`，保留其他设置，不改 `.credentials.json`。配置目录遵循 `CLAUDE_CONFIG_DIR`，默认 `~/.claude/`。文件按原子替换保存，Linux 权限为 `0600`；令牌不回传到账号或常用设置接口，不持久保存在客户端。它与原生凭据一样属于服务端私有数据，包含它的备份也应按凭据保管。
+桌面「设置 → 账号与额度」提供普通登录与 Setup token 登录两个入口，另可保存一个 API key（见下面的 [API key](#api-key)）。后者可以让服务端运行官方 `claude setup-token`，通过现有授权链接与回填代码流程生成令牌并自动保存（官方命令显示令牌后还要上报用量才退出，网络受阻时会久等，所以令牌一出现就取用，3 秒内没退出便结束它），也可以通过 `account.token` 直接粘贴已有令牌。两条路径都写入官方用户 `settings.json` 的 `env.CLAUDE_CODE_OAUTH_TOKEN`，保留其他设置，不改 `.credentials.json`。配置目录遵循 `CLAUDE_CONFIG_DIR`，默认 `~/.claude/`。文件按原子替换保存，Linux 权限为 `0600`；令牌不回传到账号或常用设置接口，不持久保存在客户端。它与原生凭据一样属于服务端私有数据，包含它的备份也应按凭据保管。
 
 生成的令牌通过 `account.token.created` 只发给发起生成的连接，客户端展示一次并提供复制按钮，关闭弹窗或断线后清空，不写入客户端存储。其他连接、普通账号状态与设置查询都拿不到它；服务重启也不重放。生成后写入失败时，弹窗仍提供这次令牌，并明确显示保存错误，便于用户复制后处理。
 
-`NativeLogin` 按登录方式启动 `auth login` 或 `setup-token`，复用原有进程、超时与取消管理。核对固定 CLI 2.1.321 的命令注册与 SDK 0.3.321：没有 token 生成的结构化输出接口。`setup-token` 使用 Ink 局部重绘，直接删除 ANSI 控制符会丢空格或字母，已在官方错误输出中复现。因此复用项目已有的 `@xterm/headless` 还原屏幕文字，再读取官方成功标记下的令牌；退出前等待屏幕写入完成，清屏不会丢失已经读取的结果，不增加依赖或自建 OAuth。普通 `auth login` 的文本读取保持原样。升级 CLI 时需要复核授权链接、成功文案与错误输出。
+`NativeLogin` 按登录方式启动 `auth login` 或 `setup-token`，复用原有进程、超时与取消管理。核对固定 CLI 2.1.321 的命令注册与 SDK 0.3.321：没有 token 生成的结构化输出接口。`setup-token` 使用 Ink 局部重绘，直接删除 ANSI 控制符会丢空格或字母，已在官方错误输出中复现。因此复用项目已有的 `@xterm/headless` 还原屏幕文字，再读取官方成功标记下的令牌；退出前等待屏幕写入完成，清屏不会丢失已经读取的结果，不增加依赖或自建 OAuth。普通 `auth login` 的文本读取保持原样。升级 CLI 时需要复核授权链接、成功文案与错误输出。2.1.346 复核（隔离容器，不联网）：两条命令都给出缩短后的授权链接（`https://claude.ai/oauth/authorize?<短码>`，链接里不再看得到 scope），服务端照常取到；`auth login` 仍以 `Paste code here if prompted >` 等授权码；提交授权码后因无网络报 `EAI_AGAIN`，`setup-token` 的报错末尾 “Press Enter to retry” 不再带句点，已按新写法截掉。成功签发的文案（`Your OAuth token (valid for …)`、`Store this token securely`）只在程序文本里核对过，没有真实签发验证。
 
 OAuth 错误保留官方的具体说明，包括多行网络错误；设置保存、退出失败保留底层错误，超时与成功退出但没有读到令牌分别说明原因。需要按键重试的官方错误界面结束本次尝试，用户重新获取链接。令牌和回填授权码不混入错误提示。
 
@@ -84,6 +88,20 @@ OAuth 错误保留官方的具体说明，包括多行网络错误；设置保�
 账号变更沿用原有运行与终端互斥，浏览器授权进行中需先取消。更换令牌通过“退出登录 → 使用 setup token”，不引入独立账号库。退出先调用官方 `auth logout`，再移除设置中的 token，并清空额度缓存；会话记录保留，也不会撤销该令牌在其他地方的使用。在 `ccdt` 内单独执行官方 `/logout` 不会移除用户设置里的 token，请用桌面账号页退出。直接在部署环境或提供方配置中设置的认证仍由部署方管理。
 
 验证使用官方 CLI 2.1.321 与 SDK 0.3.321，在隔离 Linux 容器中对接本地模拟接口，分别装载合成的浏览器登录凭据与 setup token：两种方式的首轮、续聊、Bearer 认证、回复额度均正常；无效 token 的 401 正确导致失败。真实服务端的 WebSocket 保存、重启恢复、退出、浏览器授权链接与两种方式的终端启动均已检查。官方 `setup-token` 的授权链接（`user:inference`）和错误授权码已实测；成功签发输出用夹具模拟，再由真实服务端保存、官方 CLI 读取状态，并验证重启与退出。未使用真实账号，未验证真实授权兑换、订阅权益、服务端风控、实际令牌到期或长期续期。
+
+### API key
+
+账号页还可以保存一个 Anthropic API key（`account.apiKey`，`ccdt account api-key`），与上面的订阅登录并存；服务端级的“当前使用”（`account.use`）在两者之间切换，不退出任何一方。key 存在数据目录的 `credentials.json`（`0600`，与服务凭据同处，Landlock 下 CLI 读不到），客户端只拿到末 4 位。它不写进官方用户设置：写在那里就会一直生效，无法与订阅并存。
+
+服务端每启动一个 CLI（对话、状态读取、终端）时读一次当前选择。用 API key 时，给这个进程的环境加上 `CC_DESK_TUNNEL_API_KEY`，并在服务端为它准备的设置（SDK 的 `settings`、终端的 `--settings` 文件）里加官方的 `apiKeyHelper`，命令只是把这个变量原样输出（`printf '%s' "$CC_DESK_TUNNEL_API_KEY"`），设置里不含 key 本身。正在运行的那一次保留它启动时的凭据，所以切换、保存、删除都不必等运行和终端结束。
+
+为什么不用 `ANTHROPIC_API_KEY`：CLI 2.1.321 实测，交互式 CLI 在环境里看到它时先问一次“Detected a custom API key in your environment… Do you want to use this API key?”，默认选中“No (recommended)”，答案记在 CLI 自己的状态文件里；`ccdt` 的终端运行的就是交互式 CLI。`apiKeyHelper` 给出的 key 不问，经 SDK 和终端都直接使用，界面显示 “API Usage Billing”，`apiKeySource` 为 `apiKeyHelper`。按官方的认证优先级，它高于 `CLAUDE_CODE_OAUTH_TOKEN` 与已保存的订阅登录；但设置里同时有 setup token 时，交互式 CLI 会提示两者都已设置，所以用 API key 时，这一次启动的设置把 `CLAUDE_CODE_OAUTH_TOKEN` 置空。部署方在服务环境或提供方设置里直接给的 `ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` 和云厂商变量优先级更高，仍由部署方管理。
+
+`apiKeyHelper` 发出的请求同时带 `x-api-key` 和 `Authorization: Bearer`，值都是这个 key（官方行为）。用 API key 时订阅额度不适用：服务端不读额度，界面在额度的位置显示调用日志里按 API 价格估算的费用。只有 API key、没有订阅登录时，第一次打开终端会走一遍 CLI 自己的首次引导（主题、安全提示），之后不再出现；服务端不为它改 CLI 的状态文件。key 与 setup token 一样会出现在 CLI 进程的环境里，Claude 在服务器上运行的命令能读到。
+
+验证（CLI 2.1.321，隔离的 Linux 容器，开 Landlock，不联网，模型请求指向容器内的模拟接口）：保存 API key 后经 SDK 的对话与终端对话都成功，终端没有出现上述确认；服务进程重启后仍用 API key；与合成的 setup token 来回切换，模拟接口收到的请求在 API key 下带 `x-api-key`（及同值的 Bearer），在订阅下只有 setup token 的 Bearer，没有串用；终端开着时切到订阅，这个终端之后的请求仍用 API key，新开的终端用订阅；删除 key 后回到订阅，再退出登录回到未登录。key 只出现在 `credentials.json`，不在日志、会话记录和终端设置文件里。**没有用真实的 Anthropic API key 验证**：真实计费、Console 里吊销后的报错、额度相关提示都未经实测。
+
+CLI 2.1.339 起，交互式 CLI 在会话换了账号或组织继续时会先问（退出 / 换登录 / 在副本里继续），2.1.341 起 `-p` 与 SDK 在继续另一个账号或 API key 的会话前可能直接停下（官方注明灰度中），`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` 关掉这两处。2.1.346 在同样的隔离容器里实测：订阅开始的会话切到 API key 后、API key 开始的会话切回 setup token 后，经 SDK 和经终端续聊都直接继续，模拟接口收到的凭据随之切换，没有出现这个确认，也没有停下。这个结论有限：请求指向模拟接口时 CLI 把它当作自定义端点（会话记录里 `api-request-route` 的 `provider` 为 `customEndpoint`），也拿不到账号与组织的资料，可能根本不做这项比较；真实账号之间切换是否出现，**没有验证**。服务端没有设这个变量。
 
 ## 长期保存
 

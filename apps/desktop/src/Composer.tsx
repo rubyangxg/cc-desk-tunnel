@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { DraftStore } from './drafts.ts';
 import type { ReactNode } from 'react';
 import {
+  AppWindow,
   ArrowUp,
   ChevronDown,
   ListOrdered,
@@ -73,8 +75,7 @@ export default function Composer({
   session,
   projectName,
   chooseProject,
-  draft,
-  setDraft,
+  drafts,
   native,
   connected,
   busy,
@@ -92,6 +93,7 @@ export default function Composer({
   nativeSession,
   metrics,
   quota,
+  apiKey,
   tasks,
   openAccount,
   send,
@@ -101,6 +103,9 @@ export default function Composer({
   removeQueued,
   pauseQueue,
   recoverQueue,
+  terminalControl,
+  pending,
+  takeBack,
   resume,
   compact,
   refresh,
@@ -120,8 +125,10 @@ export default function Composer({
   projectName: string | null;
   // Opens the list of projects the session can be moved to; absent while it cannot be moved.
   chooseProject?: (position: MenuPosition) => void;
-  draft: string;
-  setDraft: (text: string) => void;
+  drafts: DraftStore;
+  // Messages sent while Claude works wait for it to take them; ↑ in an empty box takes them back to be changed.
+  pending?: boolean;
+  takeBack?: () => void;
   native: boolean;
   connected: boolean;
   busy: boolean;
@@ -139,6 +146,8 @@ export default function Composer({
   nativeSession: NativeSession | null;
   metrics: NativeMetrics | null;
   quota: AccountQuota | null;
+  // The service uses an API key, billed by usage, instead of the subscription.
+  apiKey: boolean;
   // Claude Code's task list as the session's events leave it.
   tasks: Task[];
   openAccount: () => void;
@@ -150,6 +159,7 @@ export default function Composer({
   removeQueued: (messageId: string) => void;
   pauseQueue: (paused: boolean) => void;
   recoverQueue?: () => void;
+  terminalControl?: ReactNode;
   // Present when the session's last turn was stopped or cut off: takes it up again without a message.
   resume?: () => void;
   compact: () => void;
@@ -165,6 +175,8 @@ export default function Composer({
 }) {
   const t = useT();
   const input = useRef<MessageInputHandle>(null);
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(session.id));
+  const setDraft = (text: string) => drafts.set(session.id, text);
   const tooLong = draft.length > messageLimit;
   const sendMenu = usePopover();
   const queue = session.messageQueue;
@@ -433,6 +445,13 @@ export default function Composer({
             <span>{branch}</span>
           </span>
         )}
+        {native &&
+          (terminalControl || (
+            <span className="chip surface-chip sdk" title={t('session:composer.surfaceSdk')}>
+              <AppWindow />
+              <span>SDK</span>
+            </span>
+          ))}
         {runningBg && runningBg.length > 0 && onOpenBg && (
           <button
             type="button"
@@ -480,11 +499,13 @@ export default function Composer({
           aria-activedescendant={menuShown ? `slash-command-${at}` : undefined}
           windows={isWindowsPath(session.projectPath)}
           placeholder={
-            session.activeRun?.surface !== 'terminal'
-              ? t('session:composer.placeholder')
-              : session.activeRun.activity === 'waiting'
-                ? t('session:composer.terminalWaiting')
-                : t('session:composer.toTerminal')
+            pending && takeBack
+              ? t('session:composer.pendingHint')
+              : session.activeRun?.surface !== 'terminal'
+                ? t('session:composer.placeholder')
+                : session.activeRun.activity === 'waiting'
+                  ? t('session:composer.terminalWaiting')
+                  : t('session:composer.toTerminal')
           }
           value={draft}
           disabled={inputDisabled}
@@ -515,6 +536,11 @@ export default function Composer({
             if (menuShown && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
               event.preventDefault();
               setPick((at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
+              return;
+            }
+            if (event.key === 'ArrowUp' && !draft && pending && takeBack && !menuShown) {
+              event.preventDefault();
+              takeBack();
               return;
             }
             if (menuShown && event.key === 'Tab' && !event.shiftKey) {
@@ -578,6 +604,7 @@ export default function Composer({
               nativeSession={nativeSession}
               metrics={metrics}
               quota={quota}
+              apiKey={apiKey}
               openAccount={openAccount}
               disabled={controlsDisabled}
               configure={configure}

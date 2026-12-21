@@ -17,6 +17,7 @@ export * from './bg.ts';
 export * from './tasks.ts';
 export * from './pictures.ts';
 export * from './hosts.ts';
+export * from './remote.ts';
 
 export const PROTOCOL_VERSION = 34;
 // The release each protocol version began with, from 0.2.4 on: a client newer than its service signs in with
@@ -66,6 +67,8 @@ export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
   '0.4.67': 34,
   '0.4.68': 34,
   '0.3.29': 35,
+  '0.3.30': 36,
+  '0.3.31': 37,
 };
 export const MAX_FRAME_BYTES = 256 * 1024;
 // The longest chat or terminal message in characters; keeps every control frame within MAX_FRAME_BYTES.
@@ -132,6 +135,10 @@ export const nativeAccountSchema = z.object({
   apiKeySource: z.string().optional(),
   tokenSource: z.string().optional(),
 });
+// The credentials the service can start Claude Code with: the subscription sign-in (claude.ai or a setup token,
+// which the CLI keeps), or an API key the service keeps, billed by usage.
+export const credentialUseSchema = z.enum(['subscription', 'api-key']);
+export type CredentialUse = z.infer<typeof credentialUseSchema>;
 export const accountStateSchema = z.object({
   loggedIn: z.boolean(),
   authMethod: z.string().optional(),
@@ -147,8 +154,16 @@ export const accountStateSchema = z.object({
     .nullable(),
   // Why the last sign-in failed, or what the official command last said.
   notice: wordsSchema.optional(),
+  // The fields above are the subscription sign-in. Which credential the CLIs started from now on use; absent is the
+  // subscription. A run or terminal already going keeps the one it started with.
+  use: credentialUseSchema.optional(),
+  // The API key the service keeps, by its last characters only.
+  apiKey: z.object({ hint: z.string() }).optional(),
 });
 export type AccountState = z.infer<typeof accountStateSchema>;
+// Whether the service has a credential to start Claude Code with.
+export const accountReady = (account: Pick<AccountState, 'loggedIn' | 'use'>) =>
+  account.loggedIn || account.use === 'api-key';
 const setupTokenResultSchema = z.object({
   token: z.string(),
   saved: z.boolean(),
@@ -440,7 +455,11 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('message.delivery'),
     messageId: id,
-    status: z.enum(['submitted', 'queued', 'received', 'not_sent', 'unconfirmed']),
+    // `withdrawn`: taken back before Claude had it; it is no part of the conversation.
+    status: z.enum(['submitted', 'queued', 'received', 'not_sent', 'unconfirmed', 'withdrawn']),
+    // Received just as Claude took it, at this point of the run: the message belongs here in the conversation,
+    // rather than where it was sent. Without it, a receipt may come long after (at the end of the turn).
+    here: z.literal(true).optional(),
   }),
   z.object({
     type: z.literal('run.status'),
@@ -476,6 +495,8 @@ export const eventPayloadSchema = z.discriminatedUnion('type', [
   // Words of the service, or a status of the CLI's own (`compacting`) that the client knows by its word.
   z.object({ type: z.literal('native.notice'), text: wordsSchema }),
   z.object({ type: z.literal('native.goal'), goal: goalSchema }),
+  // The user stopped the turn under way and the run went on with what was sent meanwhile, as Claude Code does.
+  z.object({ type: z.literal('turn.stopped'), reason: wordsSchema }),
   // The mode the CLI works in changed during the run: Claude entered plan mode by itself, or a plan was approved
   // and the mode chosen for it took over. The session keeps it for the turns that follow.
   z.object({ type: z.literal('native.mode'), permissionMode: permissionModeSchema }),
@@ -682,11 +703,21 @@ export const deviceShellSchema = z.enum(['pwsh', 'bash', 'zsh']);
 export type DeviceShell = z.infer<typeof deviceShellSchema>;
 // One of the user's computers: the client there makes the ID once and keeps it. Its system is recorded
 // unless it is Windows, which is what every computer was before others were supported.
+// `name` is what the service calls it: the name the user gave it (`device.rename`), else the one it gives itself, its
+// host name; `hostname` is that host name, given when the user named the computer otherwise. A record keeps the name
+// the computer had then; the service names it afresh on its way out (see device-names.ts).
 export const deviceSchema = z.object({
   id,
   name: z.string().trim().min(1).max(120),
+  hostname: z.string().trim().min(1).max(120).optional(),
   platform: devicePlatformSchema.optional(),
 });
+// What the user may call one of their computers: a name of its own, which no other computer has.
+export const deviceAliasSchema = z
+  .string()
+  .regex(/^[^\u0000-\u001f\u007f-\u009f]*$/)
+  .trim()
+  .max(40);
 export const platformOf = (device?: { platform?: DevicePlatform } | null): DevicePlatform =>
   device?.platform ?? 'win32';
 export type Device = z.infer<typeof deviceSchema>;
@@ -747,6 +778,9 @@ export const sessionSchema = z.object({
       native: z.boolean(),
     })
     .optional(),
+  // The project whose memory the session uses in place of that of the project it is in, as the user chose it: a
+  // project of a computer, by the computer's ID and the folder's path (see `projectSchema.memory`).
+  memory: z.object({ device: id, path: z.string().min(1).max(2048) }).optional(),
   // What the system prompt of the session's native runs says. It is kept word for word until a compaction,
   // which loses the prompt cache anyway: a move to another project or another computer is told to Claude
   // with the user's next message instead, and `told` is what it was last told that way.
@@ -797,6 +831,19 @@ export const projectSchema = z.object({
   // The directory on the service that Claude Code works in for it, under its native/ folder (see `nativeRoot`).
   root: id,
   createdAt: timestamp,
+  // The address of the folder's Git remote `origin` as its computer last reported it (see `normalizeRemote`).
+  remote: z.string().min(1).max(2048).optional(),
+  // The memory the project's sessions keep on the service when it is not Claude Code's own for the project: that of
+  // a group of projects, which those with the same remote share by themselves and others when the user links them.
+  // `manual`: the user linked the project, or took it out of a group; the same remote then no longer moves it.
+  // `overfull`: the group's index is longer than Claude Code reads at the start of a session.
+  memory: z
+    .object({
+      group: id,
+      manual: z.literal(true).optional(),
+      overfull: z.literal(true).optional(),
+    })
+    .optional(),
 });
 export type Project = z.infer<typeof projectSchema>;
 // Whether a folder of a computer is one of the projects.
@@ -1061,6 +1108,22 @@ export const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('account.cancel'), ...request }).strict(),
   z.object({ type: z.literal('account.logout'), ...request }).strict(),
+  // Saves an API key and uses it from then on, keeping the subscription sign-in; `.remove` forgets it, and the
+  // subscription is used again. `account.use` chooses between the credentials kept, signed out of none.
+  z
+    .object({
+      type: z.literal('account.apiKey'),
+      ...request,
+      key: z
+        .string()
+        .trim()
+        .min(1)
+        .max(1024)
+        .regex(/^[\x21-\x7e]+$/),
+    })
+    .strict(),
+  z.object({ type: z.literal('account.apiKey.remove'), ...request }).strict(),
+  z.object({ type: z.literal('account.use'), ...request, use: credentialUseSchema }).strict(),
   z
     .object({
       type: z.literal('settings.get'),
@@ -1243,6 +1306,46 @@ export const commandSchema = z.discriminatedUnion('type', [
       path: z.string().trim().min(1).max(2048),
     })
     .strict(),
+  // Has a project share the memory of another, of any of the user's computers, connected or not.
+  z
+    .object({
+      type: z.literal('project.memory.link'),
+      ...request,
+      deviceId: id.optional(),
+      path: z.string().trim().min(1).max(2048),
+      to: z.object({ deviceId: id, path: z.string().trim().min(1).max(2048) }).strict(),
+    })
+    .strict(),
+  // Gives a project that shares its memory one of its own again, a copy of the one it shared.
+  z
+    .object({
+      type: z.literal('project.memory.unlink'),
+      ...request,
+      deviceId: id.optional(),
+      path: z.string().trim().min(1).max(2048),
+    })
+    .strict(),
+  // Has a session use the memory of a project other than its own, or with null its own project's again.
+  z
+    .object({
+      type: z.literal('session.memory'),
+      ...request,
+      sessionId: id,
+      project: z
+        .object({ deviceId: id, path: z.string().trim().min(1).max(2048) })
+        .strict()
+        .nullable(),
+    })
+    .strict(),
+  // Puts the projects of a computer in this order, for every window; one not named comes after them.
+  z
+    .object({
+      type: z.literal('project.order'),
+      ...request,
+      deviceId: id.optional(),
+      paths: z.array(z.string().trim().min(1).max(2048)).max(1000),
+    })
+    .strict(),
   // An empty name gives the project back the folder's own.
   z
     .object({
@@ -1251,6 +1354,15 @@ export const commandSchema = z.discriminatedUnion('type', [
       deviceId: id.optional(),
       path: z.string().trim().min(1).max(2048),
       name: z.string().trim().max(60),
+    })
+    .strict(),
+  // Names one of the user's computers for every window, ccdt and Claude; an empty name gives it back its host name.
+  z
+    .object({
+      type: z.literal('device.rename'),
+      ...request,
+      deviceId: id,
+      name: deviceAliasSchema,
     })
     .strict(),
   z.object({ type: z.literal('session.compact'), ...request, sessionId: id }).strict(),
@@ -1341,6 +1453,15 @@ export const commandSchema = z.discriminatedUnion('type', [
       sessionId: id,
       text: messageText,
       scenario: scenarioSchema.default('chat'),
+    })
+    .strict(),
+  // A message sent while Claude works, taken back before Claude has it.
+  z
+    .object({
+      type: z.literal('message.withdraw'),
+      ...request,
+      sessionId: id,
+      messageId: id,
     })
     .strict(),
   z
@@ -1504,6 +1625,23 @@ export const deviceIdentitySchema = z
     platform: devicePlatformSchema.optional(),
     forwardConsent: z.literal(true).optional(),
     desktop: z.literal(true).optional(),
+  })
+  .strict();
+// The Git remotes of this computer's projects, where they are not what the service has (`Project.remote`): sent by the
+// client's connection once it knows the projects, null for a folder without one.
+export const projectRemotesSchema = z
+  .object({
+    type: z.literal('project.remotes'),
+    remotes: z
+      .array(
+        z
+          .object({
+            path: z.string().trim().min(1).max(2048),
+            remote: z.string().min(1).max(2048).nullable(),
+          })
+          .strict(),
+      )
+      .max(500),
   })
   .strict();
 // The client is closing the connection on purpose. Without it a connection that ends is taken for a fault on
@@ -1802,6 +1940,8 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
       deviceSchema.extend({
         ready: z.boolean(),
         server: z.literal(true).optional(),
+        // The host name sessions reach it by (`deviceHost`), which stays whatever it is named.
+        host: z.string().optional(),
         // The shells the computer runs scripts in, and the one its user prefers, if any; none for the service.
         shells: z.array(deviceShellSchema).optional(),
         shell: deviceShellSchema.optional(),
