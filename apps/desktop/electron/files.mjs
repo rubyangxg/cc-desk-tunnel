@@ -1,6 +1,15 @@
 import { execFile } from 'node:child_process';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
+import { constants, createReadStream, createWriteStream } from 'node:fs';
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open as openFile,
+  readdir,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -83,18 +92,114 @@ const localFiles = {
     };
   },
   async read(file, limit) {
+    const { size } = await stat(file);
     const chunks = [];
-    let size = 0;
+    let length = 0;
     for await (const chunk of createReadStream(file, { end: limit - 1 })) {
       chunks.push(chunk);
-      size += chunk.length;
+      length += chunk.length;
     }
-    return Buffer.concat(chunks, size);
+    return { bytes: Buffer.concat(chunks, length), size };
   },
   mkdir: (directory) => mkdir(directory),
-  rename: (from, to) => rename(from, to),
+  lstat,
   remove: (file) => rm(file, { recursive: true, force: false }),
 };
+
+// The drives of this Windows computer, which the panel shows above their roots as `\`: each letter asked about at
+// once, those that answer ready. A drive that has not answered in a while (a network drive gone away) is shown all
+// the same, and says why when opened; one that answers it is not ready (a card reader without a card) is left out.
+const DRIVE_WAIT_MS = 1500;
+export async function drives(look = stat) {
+  const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  const found = await Promise.all(
+    letters.map((letter) => {
+      let timer;
+      const waited = new Promise((resolve) => {
+        timer = setTimeout(resolve, DRIVE_WAIT_MS, { mtimeMs: 0 });
+      });
+      return Promise.race([look(`${letter}:\\`), waited])
+        .then(
+          (info) => ({ name: `${letter}:`, kind: 'directory', size: 0, mtime: info.mtimeMs }),
+          () => null,
+        )
+        .finally(() => clearTimeout(timer));
+    }),
+  );
+  return found.filter(Boolean);
+}
+const isDriveList = (target, directory) =>
+  target === 'local' && process.platform === 'win32' && /^[\\/]$/.test(directory);
+
+// A file is read over SFTP in pieces asked for all at once, each put where it belongs: one after another, every
+// piece would wait for a round trip. 2MB on the way fills the windows of the SSH connections between, and more is no
+// faster; the pieces are as big as OpenSSH's sftp and ssh2's fastGet ask for, under the least any server takes.
+const READ_PIECE = 32 * 1024;
+const READS_AT_ONCE = 64;
+
+// Up to `limit` bytes from the start of a file, with its size. A file that turns out shorter than it was ends there.
+export async function sftpRead(sftp, file, limit) {
+  const [info, opened] = await Promise.allSettled([
+    call((done) => sftp.stat(file, done)),
+    call((done) => sftp.open(file, 'r', done)),
+  ]);
+  if (opened.status === 'rejected') throw opened.reason;
+  // Closing is not waited for: its answer tells the read nothing, and may never come if the connection goes.
+  const close = () => sftp.close(opened.value, () => {});
+  if (info.status === 'rejected') {
+    close();
+    throw info.reason;
+  }
+  const { size } = info.value;
+  // What the system makes up as it is read (a file in /proc) says it is empty: it is read piece after piece to its end.
+  if (!size) {
+    const pieces = [];
+    let length = 0;
+    try {
+      for (let count = 1; count && length < limit; length += count) {
+        const piece = Buffer.allocUnsafe(Math.min(READ_PIECE, limit - length));
+        count = await call((done) => sftp.read(opened.value, piece, 0, piece.length, length, done));
+        pieces.push(piece.subarray(0, count));
+      }
+    } finally {
+      close();
+    }
+    return { bytes: Buffer.concat(pieces), size };
+  }
+  const bytes = Buffer.allocUnsafe(Math.min(size, limit));
+  let end = bytes.length;
+  try {
+    await new Promise((resolve, reject) => {
+      let next = 0;
+      let waiting = 0;
+      let failed = false;
+      const ask = (at, length) => {
+        waiting++;
+        sftp.read(opened.value, bytes, at, length, at, (error, count) => {
+          waiting--;
+          if (failed) return;
+          if (error) {
+            failed = true;
+            return reject(error);
+          }
+          // Nothing there: the file ends here. Less than asked for: the rest is asked for again.
+          if (count === 0) end = Math.min(end, at);
+          else if (count < length && at + count < end) ask(at + count, length - count);
+          more();
+        });
+      };
+      const more = () => {
+        for (; waiting < READS_AT_ONCE && next < end; next += READ_PIECE)
+          ask(next, Math.min(READ_PIECE, end - next));
+        if (!waiting) resolve();
+      };
+      more();
+    });
+  } finally {
+    close();
+  }
+  return { bytes: bytes.subarray(0, end), size };
+}
 
 function sftpFiles(sftp) {
   const files = {
@@ -127,15 +232,8 @@ function sftpFiles(sftp) {
         mtime: info.mtime * 1000,
       };
     },
-    async read(file, limit) {
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of sftp.createReadStream(file, { start: 0, end: limit - 1 })) {
-        chunks.push(chunk);
-        size += chunk.length;
-      }
-      return Buffer.concat(chunks, size);
-    },
+    lstat: (file) => call((done) => sftp.lstat(file, done)),
+    read: (file, limit) => sftpRead(sftp, file, limit),
     mkdir: (directory) => call((done) => sftp.mkdir(directory, done)),
     rename: (from, to) => call((done) => sftp.rename(from, to, done)),
     // SFTP removes one entry at a time: a directory goes after what is in it.
@@ -162,7 +260,85 @@ export function fileError(error, target) {
   return new Error(error?.message || String(error), { cause: error });
 }
 
-export function createFiles({ open }) {
+// A missing name is available. Denied access and disconnected sessions are not evidence of absence.
+async function entryAt(files, file) {
+  try {
+    return await files.lstat(file);
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 2) return null;
+    throw error;
+  }
+}
+
+// fs.rename can silently replace an existing file. Use a no-clobber move on the
+// host instead. PowerShell is shipped with the Windows desktop. Its .NET
+// Directory.Move uses MoveFile without replace or cross-volume copy for both
+// files and folders. Paths go over stdin as data. One process per selection.
+async function renameLocal(powershell, from, to) {
+  if (
+    !from.length ||
+    from.length !== to.length ||
+    ![...from, ...to].every((p) => path.isAbsolute(p))
+  )
+    throw new Error('Expected absolute file paths');
+  if (process.platform === 'win32') {
+    const script = [
+      '$ErrorActionPreference="Stop"',
+      '[Console]::InputEncoding=[Text.Encoding]::UTF8',
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
+      '$batch=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())',
+      'foreach($item in $batch.items){',
+      '  try { [IO.Directory]::Move($item.source,$item.destination); "ok" }',
+      '  catch {',
+      '    $e=$_.Exception.GetBaseException()',
+      '    if(($e.HResult -band 65535) -eq 17) { "EXDEV" }',
+      '    else { $e.Message.Replace([char]10,[char]32).Replace([char]13,[char]32) }',
+      '  }',
+      '}',
+    ].join('\n');
+    return new Promise((resolve, reject) => {
+      const child = execFile(
+        powershell,
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        { windowsHide: true },
+        (error, out) => {
+          if (error) return reject(error);
+          const lines = out.trimEnd().split(/\r?\n/);
+          if (lines.length !== from.length) return reject(new Error('Incomplete move result'));
+          resolve(lines);
+        },
+      );
+      child.stdin.on('error', reject);
+      child.stdin.end(
+        JSON.stringify({ items: from.map((source, i) => ({ source, destination: to[i] })) }),
+      );
+    });
+  }
+  const results = [];
+  for (const [i, source] of from.entries()) {
+    const destination = to[i];
+    try {
+      if (await entryAt(localFiles, destination)) throw new Error('EEXIST');
+      if ((await lstat(source)).dev !== (await stat(path.dirname(destination))).dev) {
+        results.push('EXDEV');
+        continue;
+      }
+      const flags = process.platform === 'linux' ? ['-nT'] : ['-n'];
+      await new Promise((resolve, reject) =>
+        execFile('/bin/mv', [...flags, source, destination], (err) =>
+          err ? reject(err) : resolve(),
+        ),
+      );
+      if (await entryAt(localFiles, source)) throw new Error('EEXIST');
+      results.push('ok');
+    } catch (error) {
+      results.push(error.message);
+    }
+  }
+  return results;
+}
+
+export function createFiles({ open, powershell = 'pwsh.exe' }) {
   let client = null;
   let connecting = null;
   // The SFTP session of each target the panel looks at; transfers open their own, which end with them.
@@ -233,12 +409,11 @@ export function createFiles({ open }) {
     return target === 'local' ? localFiles : sftpFiles(await session(target));
   }
   const operations = {
-    list: async (target, directory) => (await on(target)).list(directory),
+    list: async (target, directory) =>
+      isDriveList(target, directory) ? drives() : (await on(target)).list(directory),
     stat: async (target, file) => (await on(target)).stat(file),
     read: async (target, file, limit = PREVIEW_LIMIT) => {
-      const files = await on(target);
-      const { size } = await files.stat(file);
-      const bytes = await files.read(file, Math.min(limit, IMAGE_LIMIT));
+      const { bytes, size } = await (await on(target)).read(file, Math.min(limit, IMAGE_LIMIT));
       return { bytes, size, truncated: size > bytes.length };
     },
     // Where a target starts: the home directory of the user it runs as.
@@ -248,7 +423,12 @@ export function createFiles({ open }) {
       return call((done) => sftp.realpath('.', done));
     },
     mkdir: async (target, directory) => (await on(target)).mkdir(directory),
-    rename: async (target, from, to) => (await on(target)).rename(from, to),
+    rename: async (target, from, to) => {
+      if (target !== 'local') return (await on(target)).rename(from, to);
+      const [result] = await renameLocal(powershell, [from], [to]);
+      if (result !== 'ok') throw Object.assign(new Error(result), { code: result });
+    },
+    renameLocal: async (_target, from, to) => renameLocal(powershell, from, to),
     remove: async (target, files) => {
       const on_ = await on(target);
       for (const file of files) await on_.remove(file);
@@ -257,12 +437,7 @@ export function createFiles({ open }) {
     exists: async (target, directory, names) => {
       const files = await on(target);
       return Promise.all(
-        names.map((name) =>
-          files.stat(join(target, directory, name)).then(
-            () => true,
-            () => false,
-          ),
-        ),
+        names.map((name) => entryAt(files, join(target, directory, name)).then(Boolean)),
       );
     },
   };
@@ -298,6 +473,7 @@ export function createFiles({ open }) {
     }
     const stop = () => own.forEach((sftp) => sftp.end());
     signal?.addEventListener('abort', stop, { once: true });
+    let temporary;
     try {
       const source = await own_(from.target);
       const destination = await own_(to.target);
@@ -325,28 +501,43 @@ export function createFiles({ open }) {
         last = now;
         progress({ done, total, name });
       };
-      let temporary;
       for (const item of plan) {
         if (signal?.aborted) throw cancelled();
         if (item.directory) {
-          await write.mkdir(item.directory).catch(() => {});
+          const existing = await entryAt(write, item.directory);
+          if (!existing) await write.mkdir(item.directory);
+          else if (conflict === 'exclusive' || !existing.isDirectory())
+            throw failure('desktop:files.exists');
           continue;
         }
-        const existing = await write.stat(item.target).catch(() => null);
+        // ssh2 fastGet/fastPut always open their output with 'w'. For a new
+        // upload/download claim the name exclusively before that open, retaining
+        // parallel transfer and the visible partial file for an interrupted copy.
+        const exclusive = conflict === 'exclusive';
+        const existing = exclusive ? null : await entryAt(write, item.target);
+        if (!existing && destination) {
+          const handle = await call((done) => destination.open(item.target, 'wx', done));
+          await call((done) => destination.close(handle, done));
+        } else if (!existing && source) await (await openFile(item.target, 'wx')).close();
         let start = 0;
         if (existing) {
+          if (!existing.isFile()) throw failure('desktop:files.exists');
           if (conflict === 'skip') {
             done += item.size;
             continue;
           }
-          if (conflict === 'resume' && existing.size <= item.size) start = existing.size;
+          if (conflict === 'resume') {
+            if (existing.size > item.size) throw failure('desktop:files.exists');
+            start = existing.size;
+          }
         }
         const name = baseName(from.target, item.file);
         const step = (count) => {
           done += count;
           tell(name);
         };
-        if (start === item.size) {
+        // Zero bytes is a valid file to create (or to truncate on an explicit replace).
+        if (existing && conflict === 'resume' && start === item.size) {
           done += item.size;
         } else if (start > 0 || (source && destination)) {
           // Resuming, or between two targets that are not this computer: the stream's way, from where it stopped.
@@ -391,12 +582,11 @@ export function createFiles({ open }) {
             ),
           );
         } else {
-          await copyFile(item.file, item.target);
+          await copyFile(item.file, item.target, existing ? 0 : constants.COPYFILE_EXCL);
           done += item.size;
         }
         tell(name, true);
       }
-      if (temporary) await rm(temporary, { recursive: true, force: true });
       return { files: plan.filter((item) => item.file).length, bytes: total };
     } catch (error) {
       if (signal?.aborted) throw cancelled();
@@ -404,6 +594,7 @@ export function createFiles({ open }) {
     } finally {
       signal?.removeEventListener('abort', stop);
       stop();
+      if (temporary) await rm(temporary, { recursive: true, force: true });
     }
   }
   return {

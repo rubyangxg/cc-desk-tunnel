@@ -480,6 +480,13 @@ test('a page is read at once whatever state its frames are in', async () => {
   expect(Date.now() - again).toBeLessThan(5_000);
 });
 
+// A confirm can only be answered with the ID the tool returned with the question.
+function question(result: { text: string }) {
+  const id = /dialog\.accept\("([\w-]+)"\)/.exec(result.text)?.[1];
+  expect(id, result.text).toBeTruthy();
+  return JSON.stringify(id);
+}
+
 test('what a page asks: an alert is read and accepted, a confirm is left for the code to answer', async () => {
   await browser.claude('open', { url: `${site.origin}/widgets` });
   const alerted = await browser.run(`await click('#alert'); return 'went on';`);
@@ -491,10 +498,13 @@ test('what a page asks: an alert is read and accepted, a confirm is left for the
   expect(asked.text).toContain('The page is asking (confirm): "Delete it?"');
   // Until it is answered the page does nothing: the other tools say so.
   expect((await browser.claude('snapshot')).text).toContain('The page is asking (confirm)');
-  const answered = await browser.run(`await dialog.accept(); return await text('#answer');`);
+  const answered = await browser.run(
+    `await dialog.accept(${question(asked)}); return await text('#answer');`,
+  );
   expect(answered.text).toMatch(/^deleted/);
+  const again = await browser.run(`await click('#confirm');`);
   const refused = await browser.run(
-    `await click('#confirm'); await dialog.dismiss(); return await text('#answer');`,
+    `await dialog.dismiss(${question(again)}); return await text('#answer');`,
   );
   expect(refused.text).toMatch(/^kept/);
   // Keys the page answers with a question return with it open, as a click does.
@@ -502,17 +512,142 @@ test('what a page asks: an alert is read and accepted, a confirm is left for the
     `await click('#ask'); await press('Enter'); return [dialog.type, dialog.message];`,
   );
   expect(returned(pressed)).toEqual(['confirm', 'Send it?']);
-  expect((await browser.run(`await dialog.dismiss(); return await text('#answer');`)).text).toMatch(
-    /^not sent/,
-  );
+  expect(
+    (await browser.run(`await dialog.dismiss(${question(pressed)}); return await text('#answer');`))
+      .text,
+  ).toMatch(/^not sent/);
   const typed = await browser.run(`await click('#ask'); await type('?'); return dialog.message;`);
   expect(typed.text.split('\n\n')[0]).toBe('Why?');
-  expect((await browser.run(`await dialog.accept(); return await text('#answer');`)).text).toMatch(
-    /^why yes/,
+  expect(
+    (await browser.run(`await dialog.accept(${question(typed)}); return await text('#answer');`))
+      .text,
+  ).toMatch(/^why yes/);
+  expect((await browser.run(`await dialog.accept();`)).text).toMatch(/Missing or stale dialog ID/);
+});
+
+test('a confirm ID cannot answer a second identical question or survive takeover', async () => {
+  const address = site.origin + '/widgets?twice';
+  await browser.claude('open', { url: address });
+  const tab = (await browser.state()).agent.tab;
+  const pending = async () =>
+    (await browser.state()).tabs.find((item: any) => item.id === tab)?.dialog;
+  await browser.inTab(
+    address,
+    `document.querySelector('#confirm').onclick = () => {
+    window.answers = [confirm('Same?'), confirm('Same?')];
+  }; 0`,
   );
-  expect((await browser.run(`await dialog.accept();`)).text).toMatch(
-    /dialog\.accept\(\): no dialog is open on the page/,
+  const first = await browser.run("await click('#confirm'); return dialog.message;");
+  const old = question(first);
+  const a = await pending();
+  expect(await browser.user('dialog', tab, a.id, false)).toBe(true);
+  await expect.poll(pending).toMatchObject({ message: 'Same?', id: a.id + 1 });
+  const b = await pending();
+  expect(await browser.user('dialog', tab, a.id, true)).toBe(false);
+  for (const code of [
+    'await dialog.accept();',
+    `await dialog.accept(${old});`,
+    `await dialog.dismiss(${old});`,
+    "await (await page.createCDPSession()).send('Page.handleJavaScriptDialog', {accept: true});",
+  ]) {
+    const rejected = await browser.run(code);
+    expect(rejected.error, rejected.text).toBe(true);
+    expect(await pending()).toEqual(b);
+  }
+  const current = question(await browser.claude('snapshot'));
+  expect(current).not.toBe(old);
+  await browser.user('takeover', true);
+  await browser.user('takeover', false);
+  expect((await browser.run(`await dialog.accept(${current});`)).error).toBe(true);
+  expect(await pending()).toEqual(b);
+  const fresh = question(await browser.claude('snapshot'));
+  expect(fresh).not.toBe(current);
+  const answer = await browser.run(`await dialog.dismiss(${fresh});`);
+  expect(answer.error, answer.text).toBe(false);
+  expect(await browser.inTab(address, 'window.answers')).toEqual([false, false]);
+});
+
+test('a confirm cannot use an answer on another tab, page or a closed tab', async () => {
+  const address = site.origin + '/widgets?first';
+  await browser.claude('open', { url: address, newTab: true });
+  const first = (await browser.state()).agent.tab;
+  const same = await browser.run("await click('#confirm'); await dialog.accept(dialog.id);");
+  expect(same.text).toContain('Missing or stale dialog ID');
+  const old = question(await browser.claude('snapshot'));
+  const other = site.origin + '/widgets?other';
+  await browser.claude('open', { url: other, newTab: true });
+  const second = (await browser.state()).agent.tab;
+  const next = question(await browser.run("await click('#confirm');"));
+  const late = () => browser.run(`await dialog.accept(${old});`, { tab: second });
+  expect((await late()).error).toBe(true);
+  await browser.user('navigate', first, site.origin + '/widgets?new');
+  const state = async () => (await browser.state()).tabs.find((item: any) => item.id === first);
+  await expect
+    .poll(state)
+    .toMatchObject({ loading: false, dialog: null, url: site.origin + '/widgets?new' });
+  const renewed = question(await browser.run("await click('#confirm');", { tab: first }));
+  expect((await browser.run(`await dialog.accept(${old});`, { tab: first })).error).toBe(true);
+  await browser.user('close', first);
+  await expect.poll(state).toBeUndefined();
+  expect((await browser.run(`await dialog.accept(${renewed});`, { tab: first })).error).toBe(true);
+  expect((await late()).error).toBe(true);
+  const good = await browser.run(`await dialog.accept(${next}); return await text('#answer');`, {
+    tab: second,
+  });
+  expect(good.text).toMatch(/^deleted/);
+  await browser.user('close', second);
+});
+
+test("a page's alert or confirm waits in its tab, for the user or for Claude", async () => {
+  const address = `${site.origin}/widgets`;
+  await browser.claude('open', { url: address });
+  const tabOf = async () =>
+    (await browser.state()).tabs.find((tab: any) => tab.url.startsWith(address));
+  // One Claude's step opened and answered is not left in the tab.
+  await browser.run(`await click('#alert');`);
+  expect((await tabOf()).dialog).toBeNull();
+  // One the page opens later is shown there, and the user answers it; Claude is told how.
+  await browser.inTab(address, `setTimeout(() => document.getElementById('confirm').click()); 0`);
+  await expect
+    .poll(async () => (await tabOf())?.dialog)
+    .toMatchObject({ type: 'confirm', message: 'Delete it?', site: site.origin });
+  const { id, dialog } = await tabOf();
+  expect(await browser.user('dialog', id, dialog.id, false)).toBe(true);
+  // An answer to it given again, as Claude's might come late, is not given to anything else.
+  expect(await browser.user('dialog', id, dialog.id, true)).toBe(false);
+  const told = await browser.run(`return await text('#answer');`);
+  expect(told.text).toMatch(/^kept/);
+  expect(told.text).toContain(`The user answered the page's confirm "Delete it?": Cancel.`);
+  // An alert the user leaves open is closed by Claude's next call.
+  await browser.inTab(address, `setTimeout(() => document.getElementById('alert').click()); 0`);
+  await expect.poll(async () => (await tabOf())?.dialog?.message).toBe('Saved!');
+
+  expect((await browser.claude('snapshot')).text).toContain(
+    'Since your last step the page showed an alert: "Saved!". It was closed.',
   );
+  expect((await tabOf()).dialog).toBeNull();
+  // One shown before Claude's session is on the page holds nothing up, and is closed the same way.
+  const other = `${site.origin}/widgets?again`;
+  const tab = await browser.user<string>('open', other);
+  await browser.inTab(other, `setTimeout(() => document.getElementById('alert').click()); 0`);
+  await expect
+    .poll(async () => (await browser.state()).tabs.find((item: any) => item.id === tab)?.dialog)
+    .toBeTruthy();
+  expect((await browser.claude('snapshot', { tab })).text).toContain(
+    'Since your last step the page showed an alert: "Saved!". It was closed.',
+  );
+  await browser.user('close', tab);
+  // A question already waiting when Claude first comes to the page belongs to the user.
+  const waiting = await browser.user<string>('open', other);
+  await browser.inTab(other, "setTimeout(() => confirm('Proceed?')); 0");
+  const questionOf = async () =>
+    (await browser.state()).tabs.find((item: any) => item.id === waiting)?.dialog;
+  await expect.poll(questionOf).toBeTruthy();
+  const before = await browser.claude('snapshot', { tab: waiting });
+  expect(before.text).toContain('ask them to answer it');
+  expect(before.text).not.toContain('dialog.accept');
+  expect(await browser.user('dialog', waiting, (await questionOf()).id, false)).toBe(true);
+  await browser.user('close', waiting);
 });
 
 test('a dialog over the page: given first, and named to the step it bars', async () => {
@@ -571,6 +706,18 @@ test('small things that keep a call from going wrong: a date written its own way
   expect(returned(other)).toEqual(['Next page of Tools', 'Next page of Tools']);
   const wrong = await browser.run(`return await tab('t1').nothing();`);
   expect(wrong.text).toMatch(/tab\(\.\.\.\)\.nothing is not there before the tab is/);
+  // The page opened no tab: tab() is null, to go on without it; not awaited, the error says so.
+  expect((await browser.run(`return (await tab()) ?? 'no new tab';`)).text).toBe('no new tab');
+  const unawaited = await browser.run(`const other = tab() ?? null; return other.page.url();`);
+  expect(unawaited.text).toContain(
+    "Error (line 1, column 48): Cannot read properties of undefined (reading 'url') (tab(...) was not awaited: it is a promise, and its .page was read. Write (await tab(...)).page.)",
+  );
+  const helper = await browser.run(`const words = text('h1'); return words.trim();`);
+  expect(helper.text).toMatch(/words\.trim is not a function \(text\(\.\.\.\) was not awaited/);
+  // The page's own names, used in the code as if it ran in the page.
+  expect((await browser.run(`return document.title;`)).text).toMatch(
+    /^Error \(line 1, column \d+\): document is not defined \(document is only in the page: use it inside page\.evaluate\(\(\) => …\)\.\)/,
+  );
 });
 
 test('a long page is not read whole: found in, outlined, and read a section at a time', async () => {
@@ -733,6 +880,10 @@ test('a result says what the code asked for, and no more: what changed, only whe
   // What is kept from one call to the next.
   await browser.run(`state.count = (state.count ?? 0) + 1;`);
   expect((await browser.run(`state.count += 1; return state.count;`)).text).toBe('2');
+});
+
+test('timed-out browser code reports the last helper and cannot act afterwards', async () => {
+  await browser.claude('open', { url: `${site.origin}/widgets` });
   // Code that does not end is given up, and the next call goes on.
   const stuck = await browser.run(`await new Promise(() => {});`, { timeout: 1 });
   expect(stuck.text).toMatch(
@@ -890,6 +1041,61 @@ test('an icon made to be clicked is called what its title says, and the row it i
      return out;`,
   );
   expect(returned(did)).toEqual(['did del', 'did refresh', 'did Older', 'Older']);
+});
+
+test('a row whose cells are wrapped in a link or in something listened to is one line, clicked by the row', async () => {
+  const opened = await browser.claude('open', { url: `${site.origin}/people` });
+  expect(opened.text).toMatch(/- row: Name \| Age\n/);
+  expect(opened.text).toMatch(/- row \[e\d+\]: Alice \| 30\n/);
+  expect(opened.text).toMatch(/- row \[e\d+\]: Bob \| 41\n/);
+  expect(opened.text).toMatch(/- row: Carol \| 52/);
+  const bob = refIn(opened.text, /- row \[e\d+\]: Bob/);
+  expect((await browser.run(`await click('${bob}'); return await text('#did');`)).text).toBe(
+    'opened Bob',
+  );
+});
+
+test('a field says the value it holds, where the page left aria-valuenow behind', async () => {
+  await browser.claude('open', { url: `${site.origin}/values` });
+  const read = await browser.run(
+    `await fill('#qty', '12');
+     await click('#up');
+     await click('#preset');
+     return 'set';`,
+  );
+  expect(read.text.split('\n\n')[0]).toBe('set');
+  expect(await inPage(`[qty.value, qty.getAttribute('aria-valuenow'), budget.value]`)).toEqual([
+    '13',
+    '12',
+    '4000',
+  ]);
+  const now = await browser.claude('snapshot');
+  expect(now.text).toMatch(/- spinbutton "Quantity" \[e\d+\][^\n]* value="13"/);
+  expect(now.text).toMatch(/- slider "Budget" \[e\d+\][^\n]* value="4000"/);
+});
+
+test('a part read by itself: one not shown now says so; a line longer than the limit is cut, not left out', async () => {
+  await browser.claude('open', { url: `${site.origin}/account` });
+  await browser.run(`await click('#menu-button');`);
+  const open = await browser.claude('snapshot');
+  const menu = refIn(open.text, /- navigation "Your account"/);
+  await browser.run(`await click('#menu-button');`);
+  const closed = await browser.claude('snapshot', { within: menu });
+  expect(closed.text).toContain(
+    `(${menu} is on the page but not shown now (hidden, or closed), so there is nothing of it to read.)`,
+  );
+  const bySelector = await browser.claude('snapshot', { within: '#account-menu' });
+  expect(bySelector.text).toContain('(#account-menu is on the page but not shown now');
+  // A section whose paragraph is longer than the limit, and the paragraph by itself.
+  const terms = refIn(open.text, /- heading "Terms"/);
+  const section = await browser.claude('snapshot', { within: terms, limit: 400 });
+  expect(section.text).toMatch(
+    /- heading "Terms" \[e\d+\] \[level=2\]\n- paragraph: By using this service .+ \(\+\d+ characters: find reads them\)$/,
+  );
+  const paragraph = await browser.claude('snapshot', { within: '#terms', limit: 400 });
+  expect(paragraph.text).toMatch(
+    /\n- paragraph: By using this service .+ \(\+\d+ characters: find reads them\)$/,
+  );
 });
 
 test('a link or button drawn by an icon font is called by its name, or by its icon’s class', async () => {

@@ -50,7 +50,7 @@ const tools = [
     name: 'open',
     title: 'Open a page',
     description:
-      "Open an address in the built-in browser and return the page as text: title, URL, then its content with references like [e12] on what can be acted on (about 8,000 characters of it unless limit says otherwise; what is cut is named by its headings). A dialog that is open is given first, in addition. Errors and failed requests during the load are added, with the requests still on their way and what the console warned of. A file of that computer (file://) is asked of the user each time. Unless tab names one, a tab of the user's keeps its page: the address opens in a new tab of yours, named in the result.",
+      "Open an address in the built-in browser and return the page as text once it has loaded, the requests for its content have ended (up to about 8 s) and it has stopped changing: title, URL, then its content with references like [e12] on what can be acted on (about 8,000 characters of it unless limit says otherwise; what is cut is named by its headings). A dialog that is open is given first, in addition. Then the requests (fetch, XHR) the page made that were answered in full, each body whole by response(id) in run; errors and failed requests during the load, what the console warned of, and the requests still on their way after the wait, if any: the page may not be complete then. A file of that computer (file://) is asked of the user each time. Unless tab names one, a tab of the user's keeps its page: the address opens in a new tab of yours, named in the result.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -146,11 +146,13 @@ const tools = [
   {
     name: 'run',
     title: 'Run code on the page',
-    description: `Run JavaScript (an async function body, top-level await) that works the page, several steps in one call. The code runs in the desktop app and drives the page through Puppeteer; it is not sandboxed from that computer. It is plain JavaScript with the helpers below: no require, process or fetch (a request is the page's to make: page.evaluate(() => fetch(...))).
+    description: `Run JavaScript (an async function body, top-level await) that works the page, several steps in one call. The code runs in the desktop app and drives the page through Puppeteer; it is not sandboxed from that computer. It is plain JavaScript with the helpers below: no require or process; document, window, fetch and localStorage are the page's: page.evaluate(() => ...).
 
 Returns what the code returns (as JSON) and what it console.logs. Code that returns and logs nothing is told what its own steps changed on the page (the page itself when they led to a new one), so no call is needed to look; return or log anything, and only that comes back (to act and see the page in one call: return await snapshot()). If the code throws, what it logged is still returned, and an error about the page comes with a little of it. Errors the page threw (with the line of source) and requests that failed while the code ran are added, once.
 
 target = a reference from a snapshot ("e12"), a selector: CSS, "aria/Accessible name", "text/words on the page", "xpath/...", or an element handle (click((await page.$$('li'))[2])). Of several matches the one that is visible and says just those words is taken; while a dialog is open, one inside it. When several still fit alike, a step that acts (click, fill, select, upload, hover, drag) fails and lists them, as Playwright's strict mode does; a step that reads (text, html, wait, scroll) takes the first and says so. To say which: its reference, or { within: reference or selector } as the step's last argument, to look only inside that part (a heading's reference: its section, as in snapshot). Selectors are looked for in frames too; CSS does not reach into shadow DOM (references and "aria/" do). A step waits for its element (3 s to be there, 5 s more to be visible, enabled and still; { timeout: ms } on any step for longer), scrolls it clear of sticky bars, and says why when it cannot act (nothing matches, hidden, disabled, covered by what). A part of the page can be named by its role too: "main", "navigation", "form", "dialog".
+
+A step that acts (click, fill, select, type, press, drag, goto) returns once the page has settled: the page it led to has loaded, the requests it set off have ended (up to about 8 s; a result names any still on their way) and the page has stopped changing. So no wait or sleep is needed after a step. Only these helpers wait so: after page.click(), a handle's click() or a click in page.evaluate, nothing is waited for. A result names the requests (fetch, XHR) answered in full: response(id) gives one's body whole, often quicker than reading the page. Wait only for what comes later by itself (a job that ends in 20 s, a message pushed to the page, a request named as still on its way), and wait for the element or the words, not for a time: wait('text/Done'), wait(() => condition).
 
 Acting:
   click(target, { button: 'right', count: 2, offset: { x, y } from the element's top-left corner, force })   hover(target)
@@ -158,7 +160,7 @@ Acting:
   select(target, 'Label or value', ...)     upload(target, ...filePaths)   may wait up to 25 s for the user's answer in the browser panel: upload in a run of its own, or last
   drag(from, to)          to: a target, a place on the page { x, y }, or a distance { by: { x, y } }; returns the points the pointer went between and the box of what was dragged, after
   type(text)   press('Enter' | 'Control+A' | 'Shift+Tab')     to whatever has the focus
-  scroll(target | pixels)   goto(url)   wait(ms | target | () => condition evaluated in the page)     wait(target) allows 10 s; wait(condition, { timeout: ms }) 30 s; for a page still fetching (a result says "Still on its way"): await page.waitForNetworkIdle({ idleTime: 500 })
+  scroll(target | pixels)   goto(url)   wait(target | () => condition evaluated in the page | ms)     wait(target) allows 10 s; wait(condition, { timeout: ms }) 30 s
 Reading:
   text(target?) -> what it reads, whole: visible text, shadow DOM and frames included; of a field, its value
   snapshot({ within?, interactive?, outline?, urls?, limit? }) -> text     find('words', { within?, context?, from?, limit? }) -> text
@@ -181,13 +183,13 @@ Debugging:
   save('trace.json', data) -> writes a string, bytes or JSON to the folder downloads go to, and says where: for what is too large to return. Both may wait for the user as upload does
 Other:
   state  an object kept from one call to the next (listeners you add to page stay too)
-  dialog.type / dialog.message / dialog.accept() / dialog.dismiss()   for a confirm: the click that opens one returns with it open, and the next line answers it (await click('e5'); await dialog.accept();). Alerts are accepted and reported by themselves. This browser has no prompt()
-  const other = await tab('t2') -> these same helpers on another tab (other.click, other.text ..., with .page and .id), to work on two in one call; tab() without a name is the tab this page has just opened     await openTab(url) -> the same on a new tab     closeTab('t2')
+  dialog.type / dialog.message   A click or key that opens a confirm returns with it open. End the run and read the question in the result. In a NEW run on that tab, await dialog.accept("ID") or await dialog.dismiss("ID") with the exact ID from that result. If stale, read snapshot again. The user sees it in the browser panel and may answer first. Leave consequential choices (deleting, restarting, paying) to the user via handoff. Alerts are closed and reported, including on your next call for one that opened between steps. No prompt()
+  const other = await tab('t2') -> these same helpers on another tab (other.click, other.text ..., with .page and .id), to work on two in one call; tab() without a name is the tab this page has just opened, null if none     await openTab(url) -> the same on a new tab     closeTab('t2')
 A window a page opens (a sign-in pop-up, a link to a new tab) is a new tab, named in the result: work it in the same call with tab() (page.on('popup') does not tell of it); it closes when its page closes it.
 Not there: the system clipboard (it is the user's: move text with text() and fill()).
 
 Example:
-  await fill('e7', 'wireless mouse'); await press('Enter'); await wait('.result');
+  await fill('e7', 'wireless mouse'); await press('Enter');
   return await page.$$eval('.result', (rows) => rows.slice(0, 10).map((row) => ({ name: row.querySelector('h3')?.innerText, price: row.querySelector('.price')?.innerText })));`,
     inputSchema: {
       type: 'object',

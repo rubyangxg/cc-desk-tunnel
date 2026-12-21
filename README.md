@@ -164,8 +164,9 @@ curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/
 
 在客户端「设置 → 账号与额度」登录你的 Claude 账号，添加一个项目文件夹，开始对话。可以选择：
 
-- **普通登录**：打开官方授权页，完成后把页面给出的代码粘贴回来，沿用官方 `claude auth login` 流程。
-- **Setup token 登录**：点“生成 setup token”，由服务端运行官方命令，完成浏览器授权、回填授权码后自动保存，并向本窗口展示一次供你复制；已有令牌也可直接粘贴。令牌只保存在服务端，图形对话与 `ccdt` 共用；更换时先退出登录。此方式通常不提供账号资料、完整订阅额度或可读取的到期时间，实际可用性以请求结果为准，详见[登录方式差异](docs/native-runtime.md#登录方式)。
+- **普通登录**：打开官方授权页，把页面给出的代码粘贴回来，与官方 `claude auth login` 相同。
+- **Setup token 登录**：由服务端运行官方命令生成，授权后自动保存；已有令牌也可以直接粘贴。令牌只存在服务端，图形客户端与 `ccdt` 共用。这种方式通常看不到账号资料和完整额度，见[登录方式差异](docs/native-runtime.md#登录方式)。
+- **API key**：粘贴 Claude Console 的 API key，按用量计费，订阅额度不适用。它只存在服务端，可以和上面的订阅登录同时保存，在“当前使用”里切换，不用退出任何一方；切换对之后开始的对话和终端生效。`ccdt account` 也能查看、添加、切换和删除。
 
 需要浏览器访问时，在桌面「设置 → 常规 → 浏览器访问」中启用，再用服务凭据登录显示的地址；建议开启验证器两步验证。浏览器不提供本机项目管理或执行通道，使用范围、证书和登录设置见[浏览器访问](docs/server-web.md)。不使用时保留默认关闭即可。
 
@@ -203,7 +204,10 @@ curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/
 
 ## 账号须知
 
-**在 Anthropic 看来，这是什么？** 是一份运行在你服务器上的官方 Claude Code：通过官方流程登录，由官方 Agent SDK 启动，直接从服务器连接模型服务。本项目不修改 Claude Code，不经手也不改写它与模型服务之间的请求，不伪造地区、设备或客户端身份。Claude 在你电脑上执行命令的方式，与你在服务器上用 Claude Code 通过 SSH 操作另一台机器没有区别。
+- 📍 **服务器所在地就是你的使用地点**：全部请求都从服务器发出。请选择位于 [Anthropic 支持的国家和地区](https://www.anthropic.com/supported-countries)、来源正常的服务器；放在不支持的地区或被滥用过的 IP 上，可能触发风控。
+- 📜 **条款由你自己确认**：订阅登录和 Agent SDK 的使用范围见 Anthropic 的[法律与合规说明](https://code.claude.com/docs/en/legal-and-compliance)；拿不准时在“账号与额度”里添加 API key 并切换过去，按用量计费。
+- ⏱️ **5 小时额度**：据社区实测（[#136](https://github.com/sun168567/cc-desk-tunnel/issues/136)），经 Agent SDK 运行时计入 5 小时额度的比例约为交互式 CLI 的两倍，每周额度不受影响；额度紧张时在 `ccdt` 里做长任务。
+- 👤 **单用户自用**：一个服务对应一个使用者，一个账号只给自己用，不共享、不转售。
 
 这只是对结构的说明，**不是对账号安全的保证**。请留意：
 
@@ -281,7 +285,8 @@ curl -fsSL https://github.com/rubyangxg/cc-desk-tunnel/releases/latest/download/
 ```powershell
 npm ci
 npm run dev               # 本地模拟服务 + 浏览器界面，不需要任何账号
-npm test                  # 单元测试；另有 typecheck、test:ui、check
+npm run test:focus         # 查看日常选测分组，例如 npm run test:focus -- input
+npm test                  # 全部 Node 测试，界面全套用 npm run test:ui
 npm run package:windows   # 生成 Windows 安装包，准备步骤见 apps/desktop/README.md
 npm run package:macos     # 在 Mac 上生成当前芯片的 DMG，输出到 artifacts/macos/
 npm run package:server    # 生成服务端程序包，传到服务器后运行其中的 deploy/install.sh

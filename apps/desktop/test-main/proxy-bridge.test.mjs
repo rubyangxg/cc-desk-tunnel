@@ -2,6 +2,7 @@ import { failureText } from '../electron/words.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  authorizedGet,
   certificateMatches,
   connectService,
   connectionWaits,
@@ -21,7 +22,7 @@ test('WSS pin comparison rejects empty, malformed and mismatched fingerprints', 
 test('native desktop refuses plaintext control connections', async () => {
   await assert.rejects(
     openProxyBridge({ url: 'ws://example.com/ws', fingerprint: 'AB'.repeat(32) }, {}),
-    (error) => /WSS/.test(failureText(error)),
+    (error) => /wss:\/\//.test(failureText(error)),
   );
 });
 test('empty certificate pin enables strict CA verification; malformed pins never disable verification', () => {
@@ -104,12 +105,51 @@ test('a service named by its address has its certificate checked against that ad
   });
   const address = new URL(`wss://127.0.0.1:${service.address().port}/ws`);
   for (const resolveProxy of [undefined, async () => `PROXY localhost:${proxy.address().port}`]) {
-    const socket = await connectService(address, {}, resolveProxy);
-    const [error] = await once(socket, 'error');
-    socket.destroy();
-    assert.equal(error.code, 'ERR_TLS_CERT_ALTNAME_INVALID');
-    assert.equal(error.host, '127.0.0.1');
+    await assert.rejects(connectService(address, {}, resolveProxy), {
+      code: 'ERR_TLS_CERT_ALTNAME_INVALID',
+      host: '127.0.0.1',
+    });
   }
+});
+
+test('a new TLS connection has finished its handshake when handed to HTTP and a wrong pin sends no token', async (t) => {
+  const { createServer } = await import('node:https');
+  const { X509Certificate } = await import('node:crypto');
+  const { once } = await import('node:events');
+  const { defaultCertificate } = await import('../../server/test/fixtures/web-certificates.ts');
+  const fingerprint = new X509Certificate(defaultCertificate.cert).fingerprint256;
+  const headers = [];
+  const service = createServer(defaultCertificate, (request, response) => {
+    headers.push(request.headers.authorization);
+    response.end('ok');
+  });
+  service.listen(0, '127.0.0.1');
+  await once(service, 'listening');
+  t.after(() => {
+    service.closeAllConnections();
+    service.close();
+  });
+  const address = new URL(`wss://127.0.0.1:${service.address().port}/ws`);
+  const socket = await connectService(address, { fingerprint });
+  try {
+    assert.equal(socket.getPeerCertificate().fingerprint256, fingerprint);
+  } finally {
+    socket.destroy();
+  }
+  await assert.rejects(
+    authorizedGet(
+      address,
+      { fingerprint: 'AB'.repeat(32) },
+      '/client/installer',
+      'not-for-this-server',
+    ),
+    (error) => error.phrase?.key === 'desktop:bridge.pinMismatch',
+  );
+  const response = await authorizedGet(address, { fingerprint }, '/client/installer', 'test-token');
+  const ended = once(response, 'end');
+  response.resume();
+  await ended;
+  assert.deepEqual(headers, ['Bearer test-token']);
 });
 
 test('proxy-bridge routes TUNNEL_TARGETS.mcp independently of user forwards and reports mcp.offer on ready and config changes', async (t) => {
@@ -513,4 +553,86 @@ test('proxy-bridge routes TUNNEL_TARGETS.mcp independently of user forwards and 
   await bridge2.close();
   await programLease.release();
   programLease = null;
+});
+
+test('the bridge reports the Git remotes of its computer’s projects, credentials left out', async (t) => {
+  const { X509Certificate, randomUUID } = await import('node:crypto');
+  const { once } = await import('node:events');
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { createServer: createHttpsServer } = await import('node:https');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const { WebSocketServer } = await import('ws');
+  const { PROTOCOL_VERSION } = await import('@cc-desk-tunnel/protocol');
+  const { defaultCertificate } = await import('../../server/test/fixtures/web-certificates.ts');
+  const root = mkdtempSync(join(tmpdir(), 'bridge-remotes-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'app');
+  mkdirSync(join(project, '.git'), { recursive: true });
+  writeFileSync(
+    join(project, '.git', 'config'),
+    '[remote "origin"]\n\turl = https://me:token@github.com/me/app.git\n',
+  );
+  const deviceId = randomUUID();
+  const https = createHttpsServer(defaultCertificate);
+  const wss = new WebSocketServer({ server: https, path: '/ws' });
+  https.listen(0, '127.0.0.1');
+  await once(https, 'listening');
+  const received = [];
+  wss.on('connection', (socket) => {
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      received.push(message);
+      if (message.type === 'device')
+        socket.send(
+          JSON.stringify({
+            type: 'ready',
+            protocolVersion: PROTOCOL_VERSION,
+            connectionId: randomUUID(),
+            adapter: 'claude-code',
+            version: '0.3.30',
+            sessions: [],
+            projects: [
+              {
+                device: { id: deviceId, name: 'pc' },
+                path: project,
+                root: randomUUID(),
+                createdAt: new Date().toISOString(),
+              },
+            ],
+            serverDeviceId: randomUUID(),
+          }),
+        );
+    });
+  });
+  t.after(async () => {
+    for (const client of wss.clients) client.terminate();
+    await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => https.close(resolve));
+  });
+  const bridge = await openProxyBridge(
+    {
+      url: `wss://127.0.0.1:${https.address().port}/ws`,
+      fingerprint: new X509Certificate(defaultCertificate.cert).fingerprint256,
+      tunnel: false,
+    },
+    {},
+  );
+  t.after(() => bridge.close());
+  const local = new WebSocket(bridge.url);
+  await once(local, 'open');
+  // The page may not send it: only the bridge does.
+  local.send(
+    JSON.stringify({ type: 'auth', protocolVersion: PROTOCOL_VERSION, token: 't'.repeat(32) }),
+  );
+  local.send(JSON.stringify({ type: 'device', id: deviceId }));
+  const deadline = Date.now() + 10_000;
+  while (!received.some((message) => message.type === 'project.remotes') && Date.now() < deadline)
+    await delay(25);
+  assert.deepEqual(
+    received.find((message) => message.type === 'project.remotes'),
+    { type: 'project.remotes', remotes: [{ path: project, remote: 'github.com/me/app' }] },
+  );
+  assert.ok(!JSON.stringify(received).includes('token@'));
 });

@@ -29,7 +29,7 @@
     "apps/desktop/src/sharedHistory.ts": 24,
     "apps/desktop/src/sharedHistoryStore.ts": 12,
     "apps/desktop/src/Sidebar.tsx": 1,
-    "apps/desktop/src/transcript.ts": 6,
+    "apps/desktop/src/transcript.ts": 7,
     "apps/desktop/src/TranslationSettings.tsx": 34,
     "apps/desktop/src/UnifiedAccountPool.tsx": 44,
     "apps/desktop/src/useAccountPool.ts": 5,

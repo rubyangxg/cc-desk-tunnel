@@ -1,4 +1,5 @@
 import {
+  accountReady,
   continues,
   isFragment,
   PROTOCOL_VERSION,
@@ -853,7 +854,7 @@ export class ProxyClient {
         const { type: _type, ...account } = message;
         // A signed-out account must not keep showing the previous one's identity and quota.
         this.update(
-          account.loggedIn
+          accountReady(account)
             ? { account }
             : {
                 account,

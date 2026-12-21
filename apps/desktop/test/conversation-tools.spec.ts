@@ -3,7 +3,17 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { connectionArgs, createSession, login, send, settled, screenshots } from './helpers.ts';
+import {
+  clipboardDenied,
+  connectionArgs,
+  signInWindow,
+  connectionDirectory,
+  createSession,
+  login,
+  send,
+  settled,
+  screenshots,
+} from './helpers.ts';
 
 test.describe('on a touch screen', () => {
   test.use({ hasTouch: true, isMobile: true });
@@ -116,8 +126,16 @@ test('find opens folded tool details then restores folds, and never steals dialo
   await expect(page.locator('.turn-process')).not.toHaveAttribute('open');
   await page.keyboard.press('Control+f');
   await page.getByLabel('查找对话内容', { exact: true }).fill('Get-Location');
+  // A tool's input is searched once asked for; its fold opens for the match.
+  await expect(page.locator('.find-count')).toHaveText('0 / 0');
+  await expect(page.locator('.turn-process')).not.toHaveAttribute('open');
+  await page.getByRole('button', { name: '搜索范围', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: '工具输入', exact: true }).click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('.find-count')).toHaveText('1 / 1');
   await expect(page.locator('.tool-input')).toBeVisible();
+  await page.getByRole('button', { name: /^搜索范围/ }).click();
+  await page.getByRole('menuitem', { name: '只搜对话正文', exact: true }).click();
   await page.getByLabel('查找对话内容', { exact: true }).press('Escape');
   await expect(page.locator('.turn-process')).not.toHaveAttribute('open');
   await page.getByRole('button', { name: '添加项目', exact: true }).click();
@@ -200,7 +218,8 @@ test('find covers the loaded part of a long session and follows it as earlier pa
   await expect(page.getByText('早期唯一词', { exact: true })).toHaveCount(0);
   await page.keyboard.press('Control+f');
   await page.getByLabel('查找对话内容', { exact: true }).fill('早期唯一词');
-  await expect(page.locator('.find-count')).toHaveText('0 / 0（仅已加载部分）');
+  await expect(page.locator('.find-count')).toHaveText('0 / 0');
+  await expect(page.getByRole('button', { name: '更早的记录', exact: true })).toBeVisible();
   await expect(page.getByText('早期唯一词', { exact: true })).toHaveCount(0);
   // Reading upwards to the start of what is loaded brings the earlier page without a click.
   await page.locator('.conversation').hover();
@@ -219,8 +238,7 @@ test('find covers the loaded part of a long session and follows it as earlier pa
   await expect(page.getByText('早期唯一词', { exact: true })).toBeVisible();
 });
 
-test('Electron copies text and supplies the native editing context menu', async () => {
-  test.skip(process.platform !== 'win32');
+async function startDesktop() {
   mkdirSync(resolve('.local/conversation-tools-test'), { recursive: true });
   const profile = mkdtempSync(resolve('.local/conversation-tools-test/profile-'));
   const env = Object.fromEntries(
@@ -233,13 +251,22 @@ test('Electron copies text and supplies the native editing context menu', async 
     args: [resolve('apps/desktop'), '--smoke-test', '--lang=zh-CN', ...connectionArgs(profile)],
     env,
   });
+  return { application, profile };
+}
+
+test('Electron copies and pastes through the Windows clipboard', async () => {
+  test.skip(process.platform !== 'win32');
+  test.skip(clipboardDenied(), 'Windows denied clipboard access (OpenClipboard error 5)');
+  const { application, profile } = await startDesktop();
   const previous = await application.evaluate(({ clipboard }) => clipboard.readText());
   try {
     const page = await application.firstWindow();
     await page.evaluate(() => window.desktop!.copyText('复制粘贴测试'));
-    expect(await application.evaluate(({ clipboard }) => clipboard.readText())).toBe(
-      '复制粘贴测试',
-    );
+    // Windows may have the clipboard busy for a moment. Read again, without
+    // repeating the write we are testing.
+    await expect
+      .poll(() => application.evaluate(({ clipboard }) => clipboard.readText()))
+      .toBe('复制粘贴测试');
     const input = page.getByLabel('服务地址', { exact: true });
     await input.fill('');
     await input.focus();
@@ -290,7 +317,6 @@ test('Electron copies text and supplies the native editing context menu', async 
       ]),
     );
   } finally {
-    await application.evaluate(({ clipboard }, text) => clipboard.writeText(text), previous);
     await application.close();
   }
 });

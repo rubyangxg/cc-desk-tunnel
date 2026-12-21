@@ -27,6 +27,7 @@ import { IconButton, Page, Row, Switch } from './ui.tsx';
 import { setPrefs, usePrefs } from './prefs.ts';
 import { copyText } from './copy.tsx';
 import HelpLink from './HelpLink.tsx';
+import { ApiKeyBilling, ApiKeyCard, CredentialSwitch } from './ApiKeyCard.tsx';
 
 // What the date a stored claude.ai sign-in ends means for the user. Renewing the access token does not move it; the
 // CLI starts warning ten days before it.
@@ -76,8 +77,10 @@ export default function AccountPanel({
   const [tokenOpen, setTokenOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Of the subscription sign-in; an API key may be used without one.
   const signedOut = state?.loggedIn === false;
   const usesToken = state?.authMethod === 'oauth_token';
+  const apiKeyUsed = state?.use === 'api-key';
   // The plan's name as the service writes it (pro, max): shown capitalised, while the words around it stay as written.
   const plan = state?.subscriptionType ?? account?.subscriptionType;
   const [summary, setSummary] = useState<UsageSummary | null>(null);
@@ -142,6 +145,7 @@ export default function AccountPanel({
       )}
       {!usageOnly && (
         <div className="card account-card">
+          {state?.apiKey && <CredentialSwitch account={state} act={act} working={working} />}
           <div className="account-identity">
             <div className="account-avatar">
               <UserRound />
@@ -156,7 +160,11 @@ export default function AccountPanel({
               </h2>
               <p>
                 {signedOut ? (
-                  t('account:login.noneDetail')
+                  apiKeyUsed ? (
+                    t('account:login.noneApiKey')
+                  ) : (
+                    t('account:login.noneDetail')
+                  )
                 ) : usesToken ? (
                   t('account:login.tokenDetail')
                 ) : plan ? (
@@ -416,9 +424,11 @@ export default function AccountPanel({
           </Row>
           <Row title={t('account:info.source')}>
             <span className="setting-value">
-              {usesToken
-                ? 'Setup token'
-                : (account?.tokenSource ?? account?.apiKeySource ?? t('account:info.none'))}
+              {apiKeyUsed
+                ? 'API key'
+                : usesToken
+                  ? 'Setup token'
+                  : (account?.tokenSource ?? account?.apiKeySource ?? t('account:info.none'))}
             </span>
           </Row>
           {state?.loggedIn && state.loginExpiresAt && (
@@ -431,9 +441,20 @@ export default function AccountPanel({
         </div>
       )}
       {!usageOnly && (
+        <>
+          <div className="page-heading account-section-title">
+            <h2>
+              API key
+              <HelpLink article="account#api-key" subject="API key" />
+            </h2>
+          </div>
+          <ApiKeyCard account={state} act={act} working={working} />
+        </>
+      )}
+      {!usageOnly && (
         <div className="page-heading account-section-title">
           <h2>
-            {t('account:usageTitle')}
+            {apiKeyUsed ? t('account:billing.title') : t('account:usageTitle')}
             <HelpLink article="quota" title={t('account:quota.help')} />
           </h2>
           <button type="button" className="button secondary" onClick={() => setLog('today')}>
@@ -443,7 +464,9 @@ export default function AccountPanel({
         </div>
       )}
       <div className={`card account-card${usageOnly ? ' quota-card' : ''}`}>
-        {quota?.rateLimits?.available ? (
+        {apiKeyUsed ? (
+          <ApiKeyBilling client={client} />
+        ) : quota?.rateLimits?.available ? (
           <div className="quota-list">
             {quota.rateLimits.windows.map((window, index) => (
               <div className="quota-row" key={`${window.name}:${index}`}>
@@ -515,13 +538,15 @@ export default function AccountPanel({
               (quota?.rateLimits ? t('account:quota.notProvided') : t('account:quota.waiting'))}
           </p>
         )}
-        <Row title={t('account:quota.poll')} detail={t('account:quota.pollDetail')}>
-          <Switch
-            label={t('account:quota.poll')}
-            checked={quotaReads}
-            onChange={(value) => setPrefs((prefs) => ({ ...prefs, quotaReads: value }))}
-          />
-        </Row>
+        {!apiKeyUsed && (
+          <Row title={t('account:quota.poll')} detail={t('account:quota.pollDetail')}>
+            <Switch
+              label={t('account:quota.poll')}
+              checked={quotaReads}
+              onChange={(value) => setPrefs((prefs) => ({ ...prefs, quotaReads: value }))}
+            />
+          </Row>
+        )}
       </div>
     </Page>
   );

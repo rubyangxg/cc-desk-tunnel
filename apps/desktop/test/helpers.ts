@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,7 +8,12 @@ import { resolve } from 'node:path';
 export const screenshots = resolve('.local/screenshots');
 mkdirSync(resolve(screenshots, 'redesign'), { recursive: true });
 export function connection() {
-  return JSON.parse(readFileSync(resolve('.local/ui-test/dev-connection.json'), 'utf8')) as {
+  if (test.info().project.name === 'mocked')
+    throw new Error('This file needs the shared test service. Move it out of the mocked project.');
+  const folder = test.info().project.name === 'embedded' ? 'embedded' : '';
+  return JSON.parse(
+    readFileSync(resolve('.local/ui-test', folder, 'dev-connection.json'), 'utf8'),
+  ) as {
     serverUrl: string;
     token: string;
   };
@@ -115,3 +120,36 @@ export const testConnection = 'test0000';
 
 export const connectionDirectory = (profile: string) =>
   resolve(profile, 'connections', testConnection);
+// Whether Windows lets a program open the clipboard now: a locked or disconnected desktop denies even that. Probed
+// apart from the app, so that a skip is never taken from what a copy or paste of the app did.
+export function clipboardDenied() {
+  return (
+    execFileSync(
+      'pwsh.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+    $ErrorActionPreference = 'Stop'
+    Add-Type -Namespace DesktopTest -Name Clipboard -MemberDefinition '
+      [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)]
+      public static extern bool OpenClipboard(System.IntPtr window);
+      [System.Runtime.InteropServices.DllImport("user32.dll")]
+      public static extern bool CloseClipboard();'
+    for ($i = 0; $i -lt 3; $i++) {
+      if ([DesktopTest.Clipboard]::OpenClipboard([IntPtr]::Zero)) {
+        [void][DesktopTest.Clipboard]::CloseClipboard()
+        return 'available'
+      }
+      $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+      if ($code -ne 5) { throw "OpenClipboard failed ($code)" }
+      Start-Sleep -Milliseconds 100
+    }
+    'denied'
+  `,
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    ).trim() === 'denied'
+  );
+}

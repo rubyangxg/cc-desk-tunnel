@@ -10,11 +10,28 @@
     "many_other": "Delete these {{count}} items?"
   },
   "preview": "Preview",
+  "previewPane": "Preview pane",
   "openEditor": "Open in editor",
   "reveal": "Show in folder",
   "download": "Download…",
+  "cut": "Cut",
   "copy": "Copy",
   "paste": "Paste",
+  "move": {
+    "duplicate": "Several items are named “{{name}}”. Transfer them separately.",
+    "copyInto": "Cannot copy an item onto itself or into a subfolder of itself",
+    "kept": "Could not move directly. Copied instead and kept the originals.",
+    "expired": "The clipboard changed. Cut or copy again.",
+    "exists": "“{{name}}” is already in that folder; nothing was moved",
+    "into": "A folder cannot be moved into itself"
+  },
+  "clip": {
+    "copied": "Copied. Paste it in any program",
+    "fetching": "Fetching to paste: {{name}}",
+    "folderElsewhere": "Download a folder of another computer first",
+    "tooLarge": "Download files over {{size}} first",
+    "failed": "Couldn’t put it on the clipboard: {{error}}"
+  },
   "copyPath": "Copy path",
   "upload": "Upload…",
   "refresh": "Refresh",
@@ -78,6 +95,15 @@
   "close": "Close the file panel",
   "current": "Current location",
   "up": "Up one level",
+  "drives": "This PC",
+  "pathBox": {
+    "open": "Type a path",
+    "label": "Path to go to",
+    "hint": "Full path, like /home/me/project",
+    "hintWindows": "Full path, like D:\\projects",
+    "whole": "Enter a full path, starting with /.",
+    "wholeWindows": "Enter a full path with its drive, like D:\\projects. Network paths (\\\\server\\share) aren’t supported yet."
+  },
   "folders": {
     "work": "The session’s working directory on the server",
     "records": "What Claude keeps on the server: memory, conversation records",
@@ -139,5 +165,17 @@
       "stopped": "Stopped",
       "exitCode": "Exit {{code}}"
     }
+  },
+  "side": {
+    "panels": "Panels",
+    "newTab": "New tab",
+    "running": "{{count}} running",
+    "address": "Type an address or a file path",
+    "open": "Open",
+    "recent": "Recent",
+    "newPage": "A new page",
+    "noneRunning": "None running",
+    "file": "File",
+    "page": "Page"
   }
 }

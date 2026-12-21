@@ -91,6 +91,9 @@
     "searchHint": "Try other words, such as “quota”, “other computer” or “can’t connect”."
   },
   "figures": {
+    "find": {
+      "reply": "Merged: {{branch}} went into main in #383, with no commits since."
+    },
     "queue": {
       "first": "Run the tests and fix any failures",
       "second": "Write up the changes as a commit message",
@@ -104,6 +107,12 @@
       "session": "Project web-app · session “Fix the sign-in page”",
       "you": "> Now add the tests for the sign-in page",
       "claude": "Sure. First, a look at the tests there are…"
+    },
+    "compose": {
+      "claude": "The tests for the sign-in page are in place, all passing.",
+      "working": "✻ Claude goes on up here while you write",
+      "hint": " ccdt compose · Enter send · Ctrl+] close · Alt+Enter new line · Esc clear ",
+      "draft": "Now the sign-up page, the same way"
     },
     "agents": {
       "inbound": "Other agents hand tasks to Claude",
@@ -127,6 +136,9 @@
       "desktop": "Desktop client",
       "double": "About 2×",
       "note": "The weekly quota is not affected."
+    },
+    "apiKey": {
+      "session": "Beside the input box"
     },
     "devices": {
       "heading": "Other computers",
@@ -193,6 +205,10 @@
       "session": "Doesn’t hold the turn; survives reconnects and upgrades",
       "channel": "Encrypted channel",
       "held": "Held by the client; ends when leaving or quitting"
+    },
+    "shared-memory": {
+      "title": "Memory of “app”",
+      "shared": "Shares one memory with the 2 projects below"
     }
   },
   "articles": {
@@ -272,11 +288,11 @@
       "words": "project folder fork edit and resend pin rename export remove plain session recent",
       "blocks": {
         "list1": [
-          "**Projects**: click + next to “Projects” in the left column to add one; you can rename it. Starting a session in `ccdt` also adds its folder as a project.",
+          "**Projects**: click + next to “Projects” in the left column to add one; you can rename it. Starting a session in `ccdt` also adds its folder as a project. Drag a project by its row to put it before or after another, or choose Move up or Move down in its right-click menu (or ⋯); pinned projects come first among this computer’s on the others too.",
           "**Plain sessions**: “New session” gives you one. It belongs to no project and is listed under “Recent”. Its working folder is under “Documents\\CC Desk Tunnel” unless you change it in [General](settings:general)."
         ],
         "list2": [
-          "**The same projects everywhere**: the server keeps the list of projects, so every computer, browser and `ccdt` sees the same one, offline computers’ projects included; a new name shows everywhere.",
+          "**The same projects everywhere**: the server keeps the list of projects, so every computer, browser and `ccdt` sees the same one, offline computers’ projects included; a new name or order shows everywhere.",
           "**Removing a project** only takes it off the list. The folder, its sessions and the project’s memory stay; its sessions become plain sessions. Add the same folder again and they’re all back."
         ],
         "list3": [
@@ -299,7 +315,7 @@
     "conversation": {
       "title": "Tips for talking to Claude",
       "lead": "Talk as you would to Claude Code; a few handy extras come on top.",
-      "words": "add instruction stop continue slash command skills attachment screenshot image paste model effort shortcuts find",
+      "words": "add instruction stop continue slash command skills attachment screenshot image paste model effort shortcuts find search regex case whole word queue queued",
       "blocks": {
         "list1": [
           "**Talk while it works**: send a message while Claude is busy and it joins the turn under way, to steer or add something.",
@@ -327,9 +343,18 @@
           ]
         },
         "actions1": ["Open CLI settings"],
+        "find": "Find in the conversation",
+        "findUsage": "Press [[find]] or click the magnifier at the top right of the conversation. Enter and Shift+Enter go to the next and previous match; each is scrolled into view, also inside boxes that scroll on their own, such as tool output.",
+        "findList": [
+          "**What is searched**: your messages and Claude’s replies by default. Click the filter icon to add thinking, tool input and tool output.",
+          "**How it matches**: the three toggles in the box are match case, whole word and regular expression (Alt+C, Alt+W, Alt+R). Chinese and Japanese don’t put spaces between words, so with whole word each of their characters counts as a word.",
+          "**Earlier history**: a long session loads only its latest part, and a “+” after the count means there may be more before it. Press ↑ on the first match, or click “Earlier history”, to load earlier pages one by one and keep looking; Esc stops. At the start it says “Searched the whole session”."
+        ],
+        "findActions": ["Open find in conversation"],
         "keys": "Keyboard shortcuts"
       },
       "news": {
+        "find": "Find in conversation can choose what to search, match case, whole words and regular expressions, and loads earlier history as it looks back.",
         "queue": "Text messages can be queued one turn at a time; pause, continue, or delete.",
         "p2": "The task list shows above the message box"
       }
@@ -379,7 +404,7 @@
           },
           {
             "title": "Read, search and move files",
-            "text": "Click a file to open a preview tab, or double-click to keep it open; code gets syntax highlighting, folding, in-file search ([[find]]) and “Open ▾” for your editors. Copying and pasting between places moves files between computers."
+            "text": "Click to select, double-click to open, Ctrl and Shift to select more; on a wide panel the “Preview pane” shows what is selected. Code gets syntax highlighting, folding, in-file search ([[find]]) and “Open ▾” for your editors. Files copied with Ctrl+C paste into other programs, and files copied elsewhere paste into the panel with Ctrl+V. Dropped on a folder, entries behave as in Explorer: on one disk they move, to another disk they are copied, and Ctrl copies. Cutting with Ctrl+X and pasting moves files on the same disk. Between disks or computers, the panel copies files and keeps the originals."
           }
         ],
         "list1": [
@@ -391,6 +416,12 @@
           "The numbered folders on the server are the sessions’ working folders; each is marked with the project or session it belongs to.",
           "On the server, the two buttons at the end of the path open the session’s working folder, and the memory and conversation records Claude keeps for it."
         ],
+        "list3": [
+          "**Type a path**: click the empty part of the path bar or the type button at its end, and the bar becomes a box. Type or paste a full path, press Enter to go, Esc to go back. A file opens; if the path doesn’t exist or can’t be read, the box says why.",
+          "**Other drives**: on a Windows computer (this one or another), go up once more from a drive’s root to “This PC”, which lists the drives; click one to open it, or type `D:\\` directly."
+        ],
+        "pathFigure": "The path bar: “This PC” first lists the drives, and the button at its end turns the bar into a box.",
+        "pathActions": ["Try typing a path"],
         "prompts1": {
           "title": "Or just have Claude move them",
           "items": [
@@ -402,7 +433,8 @@
       },
       "news": {
         "list1": "Click a file path in a reply to open it in the file panel’s tabbed viewer",
-        "list2": "Open a server session’s working folder and records in one click"
+        "list2": "Open a server session’s working folder and records in one click",
+        "list3": "Type a path in the file panel, and reach other drives on Windows"
       }
     },
     "schedules": {
@@ -447,7 +479,7 @@
     "devices": {
       "title": "Several computers",
       "lead": "Every computer signed in to the same server is listed under “Other computers”.",
-      "words": "other computers several another computer move offline online fork new project",
+      "words": "other computers several another computer move offline online fork new project name rename alias host name",
       "blocks": {
         "list1": [
           "**Joining**: install the desktop client on the other computer and sign in to the same server. A machine without a desktop uses [ccdt online](#always-online).",
@@ -469,10 +501,17 @@
               "text": "See which projects there are under D:\\work on {device}, and run the tests of the one changed most recently"
             }
           ]
-        }
+        },
+        "names": "Naming computers",
+        "namesList": [
+          "**Where**: right-click the computer in the sidebar (or its ⋯) and choose Rename, or use Settings → Device names; in a terminal, `ccdt devices rename <computer> <name>`. Leave the name empty to go back to the host name.",
+          "**What follows**: every window, phone and `ccdt` show the name, and hovering the computer’s name in the sidebar shows its host name. Claude knows the name too: “run the tests on the study computer” is enough.",
+          "**What stays**: the host name Claude reaches it by (`device-laptop-7q2`, say) is set when it first connects and stays through renaming and a new host name, so paths written in earlier conversations still open. No two computers share a name; the server’s own is named under [service identity](#background)."
+        ]
       },
       "news": {
-        "list2": "Start a session in another computer’s project, or move a session there"
+        "list2": "Start a session in another computer’s project, or move a session there",
+        "names": "Give computers names you recognize: every window, ccdt and Claude use them"
       }
     },
     "remote-ops": {
@@ -528,7 +567,7 @@
         },
         "panel": "Inspecting and controlling in the app",
         "listPanel": [
-          "**Background tasks view in the side panel**: click the terminal icon in the right panel toolbar (badged with the running count) to see services grouped by computer, their exit codes, commands and live output; the desktop client can stop, restart and remove ended records, while browsers and phones can view output and stop.",
+          "**Background tasks view in the side panel**: click the “Background tasks” tab at the top of the right panel (badged with the running count) to see services grouped by computer, their exit codes, commands and live output; the desktop client can stop, restart and remove ended records, while browsers and phones can view output and stop.",
           "**In-session running badge**: services started by the current session that are still running appear above the input box; click the badge to jump straight to that service’s output."
         ],
         "actionsPanel": ["Open Background tasks"],
@@ -718,15 +757,15 @@
       }
     },
     "built-in-browser": {
-      "title": "Built-in browser",
+      "title": "Built-in browser (experimental)",
       "lead": "A full browser in the side panel: yours to use, and Claude can open pages, click and fill in forms there too. You watch it work and take over whenever you like.",
-      "words": "browser web page site built-in browser click screenshot sign in cookie import Chrome sites access take over hand back pointer pick element automation MCP local development localhost",
+      "words": "browser web page site built-in browser click screenshot sign in cookie import Chrome sites access dialogs take over hand back pointer pick element automation MCP local development localhost certificate HTTPS not secure self-signed private connection HSTS proceed",
       "blocks": {
         "fig1": "While Claude works: its tabs are a group of their own with a robot mark, the one it works on and the bar below take Claude’s colour, and its pointer is on the page; take over at the bottom right.",
         "steps1": [
           {
             "title": "Open it",
-            "text": "The globe button at the top of the side panel switches between files and the browser. Tabs, the address bar, find in page, zoom, downloads and history work as in any browser.",
+            "text": "The side panel has one row of tabs at the top: files, background tasks and each web page. + opens a new tab: type an address in its box, or click “Browser” for a blank page. The address bar, find in page, zoom, downloads and history work as in any browser.",
             "action": "Open the browser"
           },
           {
@@ -735,7 +774,7 @@
           },
           {
             "title": "Watch it work",
-            "text": "With the panel open you see its pointer and every step. To do something yourself choose “Take over”, then “Hand back to Claude”."
+            "text": "With the panel open you see its pointer and every step. To do something yourself choose “Take over”, then “Hand back to Claude”. Alerts and confirmation requests stay in their own tab. A dot marks one waiting out of view. Claude reads and closes alerts and can answer confirmations. You can answer first or take over."
           }
         ],
         "prompts1": {
@@ -770,6 +809,12 @@
           "**Kept on this computer only**: sign-ins, history and these choices are not sent to the service; each service connection has its own, apart from the browser you normally use."
         ],
         "actions1": ["Open Sites and data"],
+        "certificates": "Secure connections and certificates",
+        "certificatesList": [
+          "**The address bar**: a page that is not encrypted shows a grey “Not secure”; one with a certificate problem, a red one. The shield left of the address shows whether the connection is secure, and the certificate.",
+          "**A certificate not trusted**: the page is stopped first, as in Chrome. Once you are sure it is your own device (a self-signed certificate on your network), choose “Proceed” under “Advanced”; it holds until the program quits, and “Turn on warnings” in the shield’s menu takes it back. A revoked certificate, or a site that uses HSTS, cannot be gone past.",
+          "**Only you can let it in**: Claude cannot open a page that is stopped; it asks you."
+        ],
         "import": "Import sign-ins from Chrome",
         "steps2": [
           {
@@ -821,11 +866,14 @@
         "how": "How Claude gets it",
         "p2": "The built-in browser is an [MCP](#mcp) server this computer comes with, named `browser`, with nothing to set up: while the desktop program is connected, Claude has its tools in the sessions on this computer.",
         "list3": [
-          "**The desktop program must be running**: the browser is part of it; a computer that only runs [ccdt online](#always-online) has none.",
+          "**The desktop program must be running**: the browser is part of it; a computer that only runs [ccdt online](#always-online) has none. Sessions opened in a ccdt terminal can use it too; site prompts and handoffs appear in the program’s panel.",
           "**Approvals as usual**: Claude’s calls to the browser’s tools are still approved by the session’s [permission mode](#approval); allow, ask and block for sites are one more check, of this computer’s own.",
           "**The built-in one wins a shared name**: a server named `browser` set up under “MCP (this computer)” is not connected while the built-in browser is on.",
           "**It says what it is**: by default the browser does not pass itself off as another one; a few sites may refuse a sign-in here because of that. Having Claude emulate another device while debugging a page affects that page only."
         ]
+      },
+      "news": {
+        "certificates": "A certificate problem is warned of as in Chrome, and you can proceed once you are sure; the address bar shows whether the connection is secure, and the certificate"
       }
     },
     "always-online": {
@@ -922,7 +970,11 @@
         ],
         "note1": {
           "title": "While a session is open in a terminal",
-          "text": "The client shows which computer the terminal is open on and what it’s doing. A message written here goes to that terminal, as if typed there, except that a leading `!` stays text rather than running a command there; while the terminal is idle you can also compact it from here. While the terminal waits for a choice, has a menu open, or has something typed, it isn’t sent: see to it there. Choose “Continue here” to close that terminal and carry on here; the ccdt there stands by, keeping its computer online, and Enter takes the session back."
+          "text": "Select CLI above the message box to see which computer the terminal is open on and what it’s doing. A message written here goes to that terminal, as if typed there, except that a leading `!` stays text rather than running a command there; while the terminal is idle you can also compact it from here. While the terminal waits for a choice, has a menu open, or has something typed, it isn’t sent: see to it there. In the CLI menu, choose “Continue here” and confirm to close that terminal and carry on here. The other computer stays online with ccdt on standby. Press Enter there to take the session back."
+        },
+        "tip2": {
+          "title": "Write a message locally: Ctrl+]",
+          "text": "With the server far away, every key in Claude Code waits a round trip, Chinese input most of all. Press `Ctrl+]` in ccdt for its own box at the bottom: write the whole message there, then Enter sends it, as this window’s box does. Claude goes on above it meanwhile. `Ctrl+]` again closes it. `ccdt config` can make the key `F2` or turn the box off (`ccdt.compose`), and have ccdt start with the box open (`ccdt.composeOpen`)."
         },
         "commands": "Common commands",
         "table1": {
@@ -932,6 +984,7 @@
             ["`ccdt -r`", "Pick one of this project’s sessions"],
             ["`ccdt new`", "Start a session"],
             ["`ccdt usage`", "Quota and usage figures; `--here` for this computer’s alone"],
+            ["`ccdt devices`", "Your computers’ names and host names; `rename` names one"],
             ["`ccdt config`", "View and change settings"],
             ["`ccdt upgrade`", "Upgrade the server and ccdt"]
           ]
@@ -942,7 +995,8 @@
       },
       "news": {
         "list1": "The desktop client comes with ccdt",
-        "note1": "A session open in a terminal takes messages from anywhere, or can be continued anywhere"
+        "note1": "A session open in a terminal takes messages from anywhere, or can be continued anywhere",
+        "tip2": "Ctrl+] in ccdt opens a box for writing a message locally, without waiting on the network for each key"
       }
     },
     "agents": {
@@ -1023,7 +1077,8 @@
           "**Quota beside the input box**: turn it on in [Appearance](settings:appearance). It shows the 5-hour and the whole account’s weekly use; when the model in use has a weekly limit of its own that is further used (such as Fable on Max), that one is shown instead, named after the model.",
           "**Fast mode doesn’t use the plan’s quota**: on a subscription it is charged straight to extra usage; see [Fast mode](#model-settings#fast).",
           "**The call log**: each request’s model, tokens and equivalent cost; the amounts are estimated at API prices, not a bill. With more than one computer in use, you can filter by computer and see what each accounts for.",
-          "**The quota is empty**: it comes from a run of Claude Code; send a message, or refresh on the account page."
+          "**The quota is empty**: it comes from a run of Claude Code; send a message, or refresh on the account page.",
+          "**No quota with an API key**: it is billed by usage and no plan quota applies; the quota’s place shows the estimated cost instead. See [paying by usage with an API key](#account#api-key)."
         ],
         "actions1": ["Account and quota"]
       }
@@ -1031,7 +1086,7 @@
     "account": {
       "title": "Claude account",
       "lead": "The account signs in on the server; every computer, browser and ccdt shares it.",
-      "words": "sign in sign out log in log out account setup token subscription authorize",
+      "words": "sign in sign out log in log out account setup token subscription authorize API key billed by usage switch",
       "blocks": {
         "list1": [
           "**Ordinary sign-in**: open the official authorization page and paste back the code it gives.",
@@ -1042,7 +1097,20 @@
           "title": "Where the server is, is where you use it from",
           "text": "Every request leaves from the server. Use a server in a supported region with an ordinary origin; see the [account notes](https://github.com/sun168567/cc-desk-tunnel/blob/main/docs/account.md)."
         },
-        "actions1": ["Account and quota"]
+        "actions1": ["Account and quota"],
+        "api-key": "Paying by usage with an API key",
+        "apiKey": "Paste an API key from the Claude Console (starting with `sk-ant-api`) in the API key section of “Account and quota”; it can be kept beside the subscription sign-in. “In use” at the top of the page switches between the two, signing out of neither.",
+        "apiKeyList": [
+          "**When it applies**: a switch affects conversations and terminals started afterwards; one already running keeps the credential it started with.",
+          "**How it is billed**: with an API key you pay by usage and no plan quota applies. The account page shows the estimated cost of today and the last 7 days, and the input box shows this session’s; the Claude Console’s bill is what counts.",
+          "**No question in the terminal**: a terminal opened by `ccdt` uses the key too, without asking whether to use this API key.",
+          "**Where it is kept**: on the server only; only its last 4 characters are shown. Removing it goes back to the subscription sign-in, and does not revoke it in the Claude Console.",
+          "**From a terminal**: `ccdt account` shows, adds, switches and removes it; see [ccdt](#ccdt)."
+        ],
+        "apiKeyActions": ["Open account and quota", "Using ccdt"]
+      },
+      "news": {
+        "api-key": "An API key, billed by usage, can be kept beside the subscription sign-in and switched to at any time."
       }
     },
     "settings": {
@@ -1298,7 +1366,7 @@
     "memory": {
       "title": "Memory and instructions",
       "lead": "Each of Claude’s sessions starts blank, and learns your habits from instruction files and auto memory. Where they are decides what Claude remembers.",
-      "words": "memory auto memory CLAUDE.md AGENTS.md global instructions instruction file remember forget reply language attribution git commit PR",
+      "words": "memory auto memory CLAUDE.md AGENTS.md global instructions instruction file remember forget reply language attribution git commit PR shared memory same project several computers repository link memory group",
       "blocks": {
         "table1": {
           "head": ["", "Where it is, and who reads it"],
@@ -1330,13 +1398,38 @@
         "auto": "Auto memory",
         "list1": [
           "As it works, Claude notes the ways you corrected it, your preferences and how the project stands, and reads them at the start of the next session.",
-          "**Kept by project**: the sessions of one project folder on one computer share them; each plain session has its own. A session that has been used and is moved to another project keeps the memory of the project it came from.",
+          "**Kept by project**: sessions of the same project folder on one computer share one memory; each plain session has its own. One project on several computers can share one, [below](#memory#shared). A session moved to another project after it was talked in keeps the old project’s memory, unless the new one shares a memory with other projects.",
           "To have it remember something, say “remember: …”; if it got something wrong, say “delete what you remember about …”.",
           "“Tidy memory in the background” merges and tidies the memory there is while idle. With “Auto memory” off, Claude neither reads nor writes these notes."
         ],
         "note1": {
           "title": "When a change to the instructions applies",
           "text": "Instructions are read once, at the start of a session. A session under way doesn’t see a change; it applies after compaction or in a new session."
+        },
+        "shared": "One memory for the same project on several computers",
+        "p2": "A project you have in a folder on your work computer and in another at home used to have two memories. The server now knows them for one project, and their sessions read and write the same memory.",
+        "list3": [
+          "**Found by itself**: projects whose Git repository has the same `origin` address, on any computer, worktrees included, share one memory. Projects without a remote don’t.",
+          "**Linked by hand**: choose “Memory…” in a project’s menu in the sidebar to link it to the memory of another project, also one of a computer that is offline. You can unlink it there too: it then gets a memory of its own, a copy of the shared one, and no longer shares by repository.",
+          "**One session**: “Use another project’s memory…” in a session’s menu has that session, a plain one for example, use a project’s memory.",
+          "**Told when it happens by itself**: when a project of this computer starts sharing its memory because of its address, the notifications (the bell) say so once; click it to open that project’s “Memory…”, where you can undo it.",
+          "**In a terminal**: `ccdt memory` shows the memory of the project the folder is in and whom it is shared with; `ccdt memory link <project>` links it, `ccdt memory unlink` undoes that, and `ccdt memory use <project> --session <session>` chooses for one session. ccdt says so in a line when it opens a session whose memory is shared.",
+          "A project that joins brings its memory along: files are merged by name, the newer of two with the same name keeps it and the other is kept under another name; the old memory stays as it was. It applies from the next run.",
+          "Paths and tools a shared memory mentions may hold on one computer only: Claude checks them on the computer it works on before using them.",
+          "When the index, `MEMORY.md`, is over 200 lines or 25 KB, a session can’t read it whole at its start; “Memory…” says so, and Claude can tidy it up."
+        ],
+        "actions2": ["Show the memory of the current session’s project"],
+        "prompts1": {
+          "title": "Say this in a session of a project that shares its memory",
+          "items": [
+            {
+              "text": "Remember: this project builds with npm run build on every computer"
+            },
+            {
+              "text": "Please tidy up this project’s auto memory: its index, MEMORY.md, is too long to be read whole at the start of a session. Merge duplicate and outdated entries, move details into topic files, and keep the index to one short line per entry, 150 lines at most.",
+              "note": "When the index is too long"
+            }
+          ]
         },
         "habits": "Reply language and Git habits",
         "list2": [
@@ -1347,7 +1440,8 @@
         "actions1": ["Open Global instructions", "Open CLI settings"]
       },
       "news": {
-        "p0": "Sync a project’s instructions and skills to the server"
+        "p0": "Sync a project’s instructions and skills to the server",
+        "p2": "One memory for the same project on several computers"
       }
     },
     "execution": {
@@ -1529,6 +1623,8 @@
           "**A dropped network needs nothing from you**: the client reconnects by itself, and tasks go on on the server. A task stops only after the computer has been offline for 5 minutes; when back, click “Continue”.",
           "**Several services**: this personal build keeps several service connections in one window. Clicking a session from another service switches the view; the original session keeps running. Credentials, drafts and scheduled tasks are stored per connection."
         ],
+        "identity": "Telling servers apart",
+        "p3": "In [Settings › Device names](settings:identity), give a server a name, a colour and an icon. They are kept on the server, so every client (browsers and phones too) and ccdt show the same: a strip of its colour along the top of the window, its icon at the top of the left bar, and its name before the title of ccdt terminal tabs. Click the icon in the left bar to go to another server’s window, or sign in to a new one.",
         "actions1": ["Notification settings", "Plugin settings"],
         "push": "Push to your phone",
         "p1": "Away from the computer, a [plugin](#plugins) pushes approvals, questions and finished tasks to your phone. Plugins run on the server and are shared by every device; a session you’re looking at on the computer isn’t pushed. What each plugin pushes can be switched off event by event in its settings.",
@@ -1547,6 +1643,7 @@
         ]
       },
       "news": {
+        "identity": "Name, colour and icon for each server, to tell them apart at a glance",
         "mute": "Mute a session; push approvals and finished work to your phone",
         "quiet-devices": "Stop one computer’s sessions from alerting or counting as unread here",
         "terminal": "Notifications and pushes with ccdt too"
@@ -1739,6 +1836,7 @@
   },
   "unable": {
     "sync": "Select a session of a project on your computer first; desktop client only",
-    "session": "Select a session first"
+    "session": "Select a session first",
+    "project": "First select a session of a project"
   }
 }

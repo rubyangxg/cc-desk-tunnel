@@ -2,7 +2,7 @@ import { spawn as spawnPty } from 'node-pty';
 import type { IPty } from 'node-pty';
 import type { Session, TerminalActivity } from '@cc-desk-tunnel/protocol';
 import type { ClaudeOptions } from './claude.ts';
-import { cliDefaults, sshPath } from './claude.ts';
+import { cliDefaults, givenTitle, sshPath } from './claude.ts';
 import { sessionPrompt } from './session-prompt.ts';
 import type { SessionMcpPrompt } from './session-prompt.ts';
 import type { Execution } from './device-terms.ts';
@@ -68,22 +68,33 @@ export function terminalArguments(
     mcpConfigPath,
     mcpPrompt,
     execution,
+    memoryShared,
   }: {
     resume: boolean;
     settingsPath: string;
     mcpConfigPath?: string;
     mcpPrompt?: SessionMcpPrompt;
     execution?: Execution;
+    // The memory the settings name is shared with other projects (see `SessionStore.memoryOf`).
+    memoryShared?: boolean;
   },
 ) {
   return [
     resume ? '--resume' : '--session-id',
     session.nativeSessionId ?? session.id,
+    // A session the user named before its first run starts by that name (see `givenTitle`).
+    ...(!resume && givenTitle(session) ? [`--name=${session.title}`] : []),
     '--permission-mode',
     session.permissionMode === 'default' ? 'manual' : session.permissionMode,
     '--append-system-prompt',
-    sessionPrompt(session.projectPath, session.id, execution, options.help, mcpPrompt),
-    ...(options.help ? ['--add-dir', options.help] : []),
+    sessionPrompt(
+      session.projectPath,
+      session.id,
+      execution,
+      options.help,
+      mcpPrompt,
+      memoryShared,
+    ),
     ...((session.model ?? options.model) ? ['--model', session.model ?? options.model!] : []),
     ...(session.effort ? ['--effort', session.effort] : []),
     '--settings',
@@ -352,10 +363,11 @@ export class NativeTerminal {
     await new Promise((resolve) => setTimeout(resolve, 150));
     this.write('\r');
   }
-  // Whether the CLI shows its prompt, empty, so that what is entered goes to it, as CLI 2.1.321 draws it: the input
-  // between two rules across the screen, its first line begun with ❯ and nothing typed, a dimmed hint aside. A menu,
-  // a picker, a search, the transcript or the shell's ! take the prompt's place, and what is entered goes to them:
-  // the model picker sets the model on Enter. The CLI does not report these. Without a screen model it is not known.
+  // Whether the CLI shows its prompt, empty, so that what is entered goes to it, as CLI 2.1.346 draws it: the input
+  // between two rules across the screen, the session's name at the right of the upper one if it has a name, its first
+  // line begun with ❯ and nothing typed, a dimmed hint aside. A menu, a picker, a search, the transcript or the shell's
+  // ! take the prompt's place, and what is entered goes to them: the model picker sets the model on Enter. The CLI
+  // does not report these. Without a screen model it is not known.
   async atPrompt(): Promise<boolean | undefined> {
     const screen = this.screen;
     if (!screen || this.exited || this.closing) return undefined;
@@ -373,7 +385,7 @@ export class NativeTerminal {
       lines.push(text.trimEnd());
     }
     const rules = lines.flatMap((line, at) =>
-      line.length >= screen.cols / 2 && /^─+$/.test(line) ? [at] : [],
+      line.length >= screen.cols / 2 && /^─+(?: .+ ─+)?$/.test(line) ? [at] : [],
     );
     const [top, bottom] = rules.slice(-2);
     if (top === undefined || bottom === undefined || bottom - top < 2) return false;
