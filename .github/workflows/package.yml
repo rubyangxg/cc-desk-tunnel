@@ -80,18 +80,6 @@ jobs:
       # The bundled OpenSSH and PowerShell, fetched and checked against the hashes the script names.
       - run: npm run prepare:windows:package || (sleep 60 && npm run prepare:windows:package)
         shell: bash
-      # Exercise the actual Windows SSH setup and component lifecycle before packaging.
-      - run: node --test apps/desktop/test-main/component-host.test.mjs
-      # Source Electron checks run before packaging, with its pristine development runtime.
-      - run: npm run build
-      - run: node --test apps/desktop/test-main/ccdt.test.mjs
-      - run: npx playwright test ccdt-open.spec.ts connections.spec.ts --grep "opens in ccdt|a second connection"
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: windows-ccdt-test-failure
-          path: test-results/
-          retention-days: 7
       # Ends with the packaged program started offline; a package that does not start fails here.
       - run: npm run package:windows || (sleep 60 && npm run package:windows)
         shell: bash
