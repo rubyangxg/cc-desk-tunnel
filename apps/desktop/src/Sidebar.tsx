@@ -28,6 +28,7 @@ import { setLayout, useLayout } from './layout.ts';
 import { IconButton } from './ui.tsx';
 import { terminalState } from './RunStatus.tsx';
 import type { MenuPosition } from './ui.tsx';
+import { AgentToggle, AgentRows, type Agents } from './Agents.tsx';
 import HelpLink from './HelpLink.tsx';
 
 function activity(t: T, session: Session, connected: boolean, quotaWaiting = false) {
@@ -71,6 +72,7 @@ export default function Sidebar({
   devices,
   serverDeviceId,
   selectedId,
+  agents,
   projects,
   connected,
   quotaWaits = [],
@@ -105,6 +107,7 @@ export default function Sidebar({
   devices: ConnectedDevice[];
   serverDeviceId: string | null;
   selectedId: string | undefined;
+  agents: Agents;
   // The projects of all the user's computers, as the service keeps them. A session in none is a plain one.
   projects: Project[];
   // This computer, which the other computers listed are not.
@@ -315,84 +318,87 @@ export default function Sidebar({
   function renderSession(session: Session) {
     const isPinned = prefs.pinnedSessions.includes(session.id);
     return (
-      <div
-        className={`session-row ${selectedId === session.id ? 'selected' : ''}`}
-        key={session.id}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          leave();
-          if (!sources[session.id]) sessionMenu(session, { x: event.clientX, y: event.clientY });
-        }}
-        onMouseEnter={(event) => {
-          const row = event.currentTarget.getBoundingClientRect();
-          clearTimeout(hover.current);
-          hover.current = setTimeout(
-            () =>
-              setCard({
-                session,
-                top: row.top,
-                left: aside.current!.getBoundingClientRect().right + 8,
-              }),
-            600,
-          );
-        }}
-        onMouseLeave={leave}
-      >
-        <button
-          type="button"
-          className="session-select"
-          aria-label={`${session.title} · ${sources[session.id] ?? serviceName ?? '当前服务器'}`}
-          onClick={() => select(session.id)}
+      <Fragment key={session.id}>
+        <div
+          className={`session-row ${selectedId === session.id && !agents.active ? 'selected' : ''}`}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            leave();
+            if (!sources[session.id]) sessionMenu(session, { x: event.clientX, y: event.clientY });
+          }}
+          onMouseEnter={(event) => {
+            const row = event.currentTarget.getBoundingClientRect();
+            clearTimeout(hover.current);
+            hover.current = setTimeout(
+              () =>
+                setCard({
+                  session,
+                  top: row.top,
+                  left: aside.current!.getBoundingClientRect().right + 8,
+                }),
+              600,
+            );
+          }}
+          onMouseLeave={leave}
         >
-          <strong>{session.title}</strong>
-          {session.muted && (
-            <span
-              className="session-muted"
-              role="img"
-              aria-label={t('nav:muted')}
-              title={t('nav:muted')}
-            >
-              <BellOff />
-            </span>
+          <AgentToggle session={session} agents={agents} />
+          <button
+            type="button"
+            className="session-select"
+            aria-label={`${session.title} · ${sources[session.id] ?? serviceName ?? '当前服务器'}`}
+            onClick={() => select(session.id)}
+          >
+            <strong>{session.title}</strong>
+            {session.muted && (
+              <span
+                className="session-muted"
+                role="img"
+                aria-label={t('nav:muted')}
+                title={t('nav:muted')}
+              >
+                <BellOff />
+              </span>
+            )}
+            {session.activeRun && (
+              <span
+                className={`running-dot${connected && !quotaWaits.includes(session.id) && breathing(session.activeRun) ? ' breathing' : ''}`}
+              />
+            )}
+            <small title={sources[session.id]}>
+              {sources[session.id] ??
+                activity(t, session, connected, quotaWaits.includes(session.id))}
+            </small>
+          </button>
+          {!sources[session.id] && (
+            <>
+              <IconButton
+                title={isPinned ? t('nav:unpin') : t('nav:pin')}
+                className="row-action"
+                onClick={() =>
+                  setPrefs((value) => ({
+                    ...value,
+                    pinnedSessions: toggled(value.pinnedSessions, session.id),
+                  }))
+                }
+              >
+                <Pin />
+              </IconButton>
+              <IconButton
+                title={t('nav:sessionActions')}
+                className="row-action session-more"
+                onClick={(event) => {
+                  const box = event.currentTarget.getBoundingClientRect();
+                  leave();
+                  sessionMenu(session, { x: box.left, y: box.bottom + 4 });
+                }}
+              >
+                <Ellipsis />
+              </IconButton>
+            </>
           )}
-          {session.activeRun && (
-            <span
-              className={`running-dot${connected && !quotaWaits.includes(session.id) && breathing(session.activeRun) ? ' breathing' : ''}`}
-            />
-          )}
-          <small title={sources[session.id]}>
-            {sources[session.id] ??
-              activity(t, session, connected, quotaWaits.includes(session.id))}
-          </small>
-        </button>
-        {!sources[session.id] && (
-          <>
-            <IconButton
-              title={isPinned ? t('nav:unpin') : t('nav:pin')}
-              className="row-action"
-              onClick={() =>
-                setPrefs((value) => ({
-                  ...value,
-                  pinnedSessions: toggled(value.pinnedSessions, session.id),
-                }))
-              }
-            >
-              <Pin />
-            </IconButton>
-            <IconButton
-              title={t('nav:sessionActions')}
-              className="row-action session-more"
-              onClick={(event) => {
-                const box = event.currentTarget.getBoundingClientRect();
-                leave();
-                sessionMenu(session, { x: box.left, y: box.bottom + 4 });
-              }}
-            >
-              <Ellipsis />
-            </IconButton>
-          </>
-        )}
-      </div>
+        </div>
+        <AgentRows agents={agents} session={session} selected={selectedId === session.id} />
+      </Fragment>
     );
   }
   return (
