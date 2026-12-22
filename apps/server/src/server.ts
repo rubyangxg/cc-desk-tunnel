@@ -23,6 +23,7 @@ import {
   NativeLogin,
   configureSetupToken,
 } from './native-account.ts';
+import { listSubagents } from '@anthropic-ai/claude-agent-sdk';
 import {
   authSchema,
   commandSchema,
@@ -5259,6 +5260,16 @@ export function createProxyServer(options: ServerOptions) {
   return {
     store,
     async listen(port = 8787): Promise<string> {
+      if (options.claude)
+        await store
+          .pruneSubagentStops((session) =>
+            listSubagents(session.id, {
+              dir: nativeDirectory(store.directory, session.nativeRoot ?? session.id),
+            }),
+          )
+          .catch((error: Error) =>
+            console.warn(`Subagent cleanup deferred until restart: ${error.message}`),
+          );
       await releases.refresh();
       await files?.start();
       updates?.start();
