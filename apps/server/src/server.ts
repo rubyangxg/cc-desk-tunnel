@@ -130,7 +130,7 @@ import {
   writeTerminalMcpConfig,
 } from './mcp.ts';
 import type { SessionMcpRegistration } from './mcp.ts';
-import { Subagents, terminalAgent } from './subagents.ts';
+import { Subagents, terminalAgent, workerSubagents } from './subagents.ts';
 import type { NativeTerminal } from './native-terminal.ts';
 import {
   activitySteps,
@@ -3781,6 +3781,11 @@ export function createProxyServer(options: ServerOptions) {
           await subagents.read(
             command,
             nativeDirectory(store.directory, session.nativeRoot ?? session.id),
+            // Transcripts live under the session account's CLAUDE_CONFIG_DIR.
+            workerSubagents(
+              pool!.options(session.accountId ?? 'default').environment ??
+                options.claude.environment,
+            ),
           ),
         );
         return session.id;

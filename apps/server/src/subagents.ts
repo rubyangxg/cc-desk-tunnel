@@ -1,9 +1,11 @@
-import {
+import { Worker } from 'node:worker_threads';
+import type {
   getSessionMessages,
   getSubagentMessages,
   listSubagents,
+  SDKMessage,
+  SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { SDKMessage, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import {
   MAX_FRAME_BYTES,
   subagentIdSchema,
@@ -99,7 +101,69 @@ type Read = Extract<Command, { type: 'subagent.list' | 'subagent.history' }>;
 const unavailable = () =>
   new DomainError('subagent_unavailable', phrase('service:session.agentUnavailable'));
 const PAGE_SIZE = 40;
-const sdk = { getSessionMessages, getSubagentMessages, listSubagents };
+export type SubagentSource = {
+  listSubagents: typeof listSubagents;
+  getSubagentMessages: typeof getSubagentMessages;
+  getSessionMessages: typeof getSessionMessages;
+};
+type Environment = Record<string, string | undefined>;
+
+// A large transcript takes long enough to parse that doing it on the server's own thread delays every
+// other request, message.send included, past the client's reply timeout. Each read runs in the native
+// store worker instead, with the session account's environment, and is bounded and cleaned up.
+export const SUBAGENT_READ_TIMEOUT_MS = 15000;
+function workerRead<T>(
+  environment: Environment | undefined,
+  timeoutMs: number,
+  workerData: Record<string, unknown>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const env = Object.fromEntries(
+      Object.entries({ ...process.env, ...environment }).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
+      ),
+    );
+    const worker = new Worker(new URL('./native-store-worker.ts', import.meta.url), {
+      env,
+      workerData,
+    });
+    let settled = false;
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      settle();
+      void worker.terminate();
+    };
+    const timer = setTimeout(
+      () => finish(() => reject(new Error('Subagent record read timed out.'))),
+      timeoutMs,
+    );
+    worker.once('message', (message: { value: T; error?: string }) =>
+      finish(() => (message.error ? reject(new Error(message.error)) : resolve(message.value))),
+    );
+    worker.once('error', (error) => finish(() => reject(error)));
+    worker.once('exit', (code) => {
+      if (code !== 0) finish(() => reject(new Error('Subagent record reader exited.')));
+    });
+  });
+}
+
+// Reads subagent records off the main thread, under the given account environment (CLAUDE_CONFIG_DIR).
+export function workerSubagents(
+  environment?: Environment,
+  timeoutMs = SUBAGENT_READ_TIMEOUT_MS,
+): SubagentSource {
+  return {
+    listSubagents: (id, options) =>
+      workerRead(environment, timeoutMs, { action: 'listSubagents', id, options }),
+    getSubagentMessages: (id, agentId, options) =>
+      workerRead(environment, timeoutMs, { action: 'subagentMessages', id, agentId, options }),
+    getSessionMessages: (id, options) =>
+      workerRead(environment, timeoutMs, { action: 'messages', id, options }),
+  };
+}
+const sdk = workerSubagents();
 
 // The SDK exposes the spawning tool ID on a child's messages. Only for old or incomplete
 // index entries, match that ID against the parent, never description, order or tool output.
@@ -134,7 +198,7 @@ function calls(sessionId: string, messages: SessionMessage[]) {
 export class Subagents {
   private store: SessionStore;
   private publish: (sessionId: string, agent?: Agent) => void;
-  private source: typeof sdk;
+  private source: SubagentSource;
   constructor(
     store: SessionStore,
     publish: (sessionId: string, agent?: Agent) => void,
@@ -159,9 +223,10 @@ export class Subagents {
     for (const agent of this.store.subagents(sessionId))
       if (agent.status === 'running') this.change(sessionId, { agentId: agent.agentId, status });
   }
-  async read(command: Read, dir: string) {
+  // `source` lets the server read under the session account's environment.
+  async read(command: Read, dir: string, source = this.source) {
     const { sessionId, requestId } = command;
-    const ids = new Set((await this.source.listSubagents(sessionId, { dir })).filter(validId));
+    const ids = new Set((await source.listSubagents(sessionId, { dir })).filter(validId));
     if (command.type === 'subagent.history') {
       const { agentId, beforeSequence } = command;
       let known = this.store.subagent(sessionId, agentId);
@@ -169,7 +234,7 @@ export class Subagents {
       // task or a historical Agent/Task call joined by list() authorizes a read.
       if (!known) throw unavailable();
       const messages = ids.has(agentId)
-        ? await this.source.getSubagentMessages(sessionId, agentId, { dir })
+        ? await source.getSubagentMessages(sessionId, agentId, { dir })
         : [];
       // Recheck after every read that may have raced deletion or the end notification.
       const { session } = this.store.get(sessionId);
@@ -178,9 +243,10 @@ export class Subagents {
         throw unavailable();
       if (messages.length && !known?.toolUseId) {
         const toolId = messages[0].parent_tool_use_id;
+        // Without the spawning call's ID nothing can be joined; skip reading the whole parent record.
         const call =
           toolId &&
-          calls(sessionId, await this.source.getSessionMessages(sessionId, { dir })).get(toolId);
+          calls(sessionId, await source.getSessionMessages(sessionId, { dir })).get(toolId);
         if (!call) throw unavailable();
         this.change(sessionId, { agentId, ...call });
         known = this.store.subagent(sessionId, agentId);
@@ -204,13 +270,13 @@ export class Subagents {
       const known = indexed.get(agentId);
       if ((known && (known.toolUseId || known.status !== 'running')) || !ids.has(agentId)) continue;
       // An unreadable old transcript must not hide the rest of this page.
-      const messages = await this.source
+      const messages = await source
         .getSubagentMessages(sessionId, agentId, { dir })
         .catch(() => []);
       if (messages.some((m) => m.session_id !== sessionId || m.parent_agent_id)) continue;
       const id = messages[0]?.parent_tool_use_id;
       if (!id) continue;
-      parent ??= calls(sessionId, await this.source.getSessionMessages(sessionId, { dir }));
+      parent ??= calls(sessionId, await source.getSessionMessages(sessionId, { dir }));
       const call = parent.get(id);
       if (!call) continue;
       const { session } = this.store.get(sessionId);
