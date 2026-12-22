@@ -38,6 +38,7 @@ import type {
   Session,
   SessionEvent,
   SessionSnapshot,
+  SubagentSummary,
 } from '@cc-desk-tunnel/protocol';
 
 type StoredSession = SessionSnapshot & { createRequestId: string };
@@ -125,6 +126,12 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY, metadata TEXT NOT NULL, create_request_id TEXT UNIQUE NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS subagents (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(session_id, agent_id)
+      );
+      UPDATE subagents SET data = json_set(data, '$.status', 'unknown')
+        WHERE json_extract(data, '$.status') = 'running';
       CREATE TABLE IF NOT EXISTS events (
         session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
         sequence INTEGER NOT NULL, run_id TEXT NOT NULL, data TEXT NOT NULL,
@@ -763,6 +770,36 @@ export class SessionStore {
     };
   }
 
+  // Only a small index lives here. The CLI owns the messages; looking at one never changes the
+  // session's history, unread state, timestamps or native context.
+  subagents(sessionId: string) {
+    return this.database
+      .prepare('SELECT data FROM subagents WHERE session_id = ? ORDER BY rowid')
+      .all(sessionId)
+      .map((row) => JSON.parse(String(row.data)) as SubagentSummary);
+  }
+  subagent(sessionId: string, agentId: string) {
+    const row = this.database
+      .prepare('SELECT data FROM subagents WHERE session_id = ? AND agent_id = ?')
+      .get(sessionId, agentId);
+    return row && (JSON.parse(String(row.data)) as SubagentSummary);
+  }
+  saveSubagent(sessionId: string, agent: SubagentSummary) {
+    const { session } = this.get(sessionId);
+    this.database
+      .prepare(
+        'INSERT INTO subagents VALUES (?, ?, ?) ON CONFLICT(session_id, agent_id) DO UPDATE SET data=excluded.data',
+      )
+      .run(sessionId, agent.agentId, JSON.stringify(agent));
+    session.subagentCount = Number(
+      this.database
+        .prepare('SELECT COUNT(*) AS n FROM subagents WHERE session_id=?')
+        .get(sessionId)!.n,
+    );
+    session.subagentRevision = (session.subagentRevision ?? 0) + 1;
+    this.save(session);
+  }
+
   private events(sessionId: string, after = 0, before = Number.MAX_SAFE_INTEGER) {
     return this.database
       .prepare(
@@ -1079,6 +1116,8 @@ export class SessionStore {
         : undefined,
       // Forks are independent tasks. A copied native hook is cleared before the next ordinary message.
       goal: source.goal ? { ...source.goal, status: 'paused' } : undefined,
+      subagentCount: undefined,
+      subagentRevision: undefined,
       id,
       title,
       device: place.device,

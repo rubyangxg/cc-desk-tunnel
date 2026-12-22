@@ -86,6 +86,7 @@ import type { Place } from './useWebNavigation.ts';
 import SchedulePanel from './SchedulePanel.tsx';
 import { outcomeText, taskMessage, typeIntoTerminal, useSchedules } from './schedules.ts';
 import type { Scenario } from './Composer.tsx';
+import { useAgents, AgentView } from './Agents.tsx';
 import Conversation from './Conversation.tsx';
 import ReconnectNotice from './ReconnectNotice.tsx';
 import LoginPage from './LoginPage.tsx';
@@ -392,6 +393,7 @@ export function App({
       void window.desktop?.setIdentity?.(state.identity).catch(() => {});
   }, [state.identity, state.status]);
   const selected = state.sessions.find((session) => session.id === state.selectedId);
+  const agents = useAgents(client, selected, (id) => show(id));
   // What is listed and managed here is what is on this computer. Sessions on the user's other computers are
   // shown apart: they can be read, worked on from here while their computer is connected, and taken over or
   // forked into a directory here.
@@ -1564,6 +1566,7 @@ export function App({
     setTrailAt(trail.current.at);
   }
   function step(by: number) {
+    if (by < 0 && agents.active && place.page === 'chat') return agents.close();
     if (inBrowser) {
       webNavigation.step(by);
       return;
@@ -1581,6 +1584,7 @@ export function App({
     }
   }
   const stepAvailable = (by: number) => {
+    if (by < 0 && agents.active && place.page === 'chat') return true;
     if (inBrowser) return webNavigation.canStep(by);
     const { places } = trail.current;
     for (let at = trail.current.at + by; at >= 0 && at < places.length; at += by)
@@ -1835,8 +1839,10 @@ export function App({
         open('settings', 'mcp');
         return;
       }
-      if (sessionId) void profiles.select(profileId, true, undefined, sessionId);
-      else if (bgService) open('chat');
+      if (sessionId) {
+        agents.close();
+        void profiles.select(profileId, true, undefined, sessionId);
+      } else if (bgService) open('chat');
       if (bgService) openBgService(bgService);
     }, profileId),
   );
@@ -2844,6 +2850,10 @@ export function App({
       changeSide(false);
       return;
     }
+    if (event.key === 'Escape' && agents.active && place.page === 'chat') {
+      agents.close();
+      return;
+    }
     if (!prefs.shortcuts.enabled) return;
     if (!connected && state.status !== 'reconnecting') return;
     const combo = comboOf(event);
@@ -2859,6 +2869,7 @@ export function App({
       // As the mode menu, which a run going on keeps closed.
       cycleMode:
         !!selected &&
+        !agents.active &&
         place.page === 'chat' &&
         connected &&
         !busy &&
@@ -3315,9 +3326,11 @@ export function App({
             busy={busy}
             refreshing={refreshing}
             notifications={notifications}
+            agents={agents}
             select={(id) => {
               const remote = catalogRows.get(id);
               if (!remote) {
+                agents.close();
                 show(id);
                 return;
               }
@@ -3373,7 +3386,19 @@ export function App({
             }
             footer={quotaFooter}
           />
-          <main className="workspace">
+          <main className={'workspace' + (agents.active ? ' showing-agent' : '')}>
+            {selected && agents.active && (
+              <AgentView
+                key={selected.id + ':' + agents.active.agentId}
+                client={client}
+                cache={agents.cache}
+                agent={agents.active}
+                session={selected}
+                back={agents.close}
+                findRequest={findRequest}
+                clock={clock}
+              />
+            )}
             {selected?.forkSnapshot && dismissedFork !== selected.id && (
               <div className="session-account-strip" role="status">
                 <span>
@@ -3538,6 +3563,7 @@ export function App({
               />
             )}
             <Conversation
+              agents={agents}
               openInFiles={filesAvailable ? (...args) => void openInFiles(...args) : undefined}
               hosts={hosts}
               findRequest={findRequest}

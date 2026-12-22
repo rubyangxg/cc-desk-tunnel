@@ -29,6 +29,7 @@ import { autoModeRules, withAutoMode } from './auto-mode.ts';
 import type { AutoModeRules } from './auto-mode.ts';
 import type { Confinement } from './confinement.ts';
 import type { Execution } from './device-terms.ts';
+import { AgentTasks } from './subagents.ts';
 import { ClaudeStream } from './claude-stream.ts';
 import type { SshConnection } from './tunnel.ts';
 import { cacheTtl, cacheWrites } from './idle-compaction.ts';
@@ -157,6 +158,7 @@ export function sdkMcpOptions(
     : {};
 }
 export type ClaudeRun = {
+  agent?: Parameters<AgentTasks['observe']>[1];
   sessionId: string;
   nativeSessionId?: string;
   // Read the current policy, including changes made after this run started.
@@ -761,6 +763,7 @@ export async function runClaude(
     let turnStartedAt = Date.now();
     // What each background task last said of itself, and when it was passed on.
     const progress = new Map<string, { said: string; at: number }>();
+    const agents = new AgentTasks();
     while (true) {
       const next = await messages.next();
       if (next.done) break;
@@ -839,7 +842,9 @@ export async function runClaude(
           }, 3000);
       } else if (
         (message.type === 'system' && message.subtype === 'init') ||
-        ['user', 'assistant', 'stream_event'].includes(message.type)
+        (['user', 'assistant', 'stream_event'].includes(message.type) &&
+          !('parent_tool_use_id' in message && message.parent_tool_use_id) &&
+          !('agent_id' in message && message.agent_id))
       ) {
         if (told && !run.signal.aborted) run.waiting(false);
         told = false;
