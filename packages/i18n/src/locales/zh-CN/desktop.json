@@ -12,7 +12,6 @@
   "error": {
     "imageTooLarge": "只能粘贴不超过 20 MB 的图片。",
     "notFolder": "不是文件夹。",
-    "noToken": "请输入服务凭据。",
     "windowExited": "连接窗口意外退出，请再试一次。",
     "connectionGone": "这个连接已不存在。",
     "connectionInUse": "不能删除正在使用的连接。"

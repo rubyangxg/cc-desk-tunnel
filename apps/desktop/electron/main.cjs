@@ -50,6 +50,17 @@ let mcpLease = null;
 let mcpIpcController = null;
 const bgManagers = new Map();
 let mainWindow;
+let activeTray = null;
+// Reload only the lost renderer in place; bridges close with notify=true so the server keeps running turns.
+let recovering = false;
+let lastRecovery = 0;
+let recoveryPrompt = false;
+let retryOnShow = false;
+let rendererCleanup = Promise.resolve();
+// Live credentials per profileId so a crashed renderer can reconnect even if "remember" was unchecked,
+// while still respecting the latest remember/autoLogin settings saved on disk on reload.
+const liveCredentials = new Map();
+const recoveringProfiles = new Set();
 function runningBgCount() {
   let count = 0;
   for (const manager of bgManagers.values()) count += manager.runningCount?.() ?? 0;
@@ -95,11 +106,41 @@ if (!ownsInstance) app.quit();
 if (process.platform === 'win32')
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
+function currentWindow(window) {
+  return window && mainWindow === window && !quitting && !window.isDestroyed();
+}
+function reloadConnection(window) {
+  if (!currentWindow(window)) return;
+  lastRecovery = Date.now();
+  retryOnShow = false;
+  recovering = true;
+  window.webContents.reload();
+}
+async function retryConnection(window) {
+  if (!currentWindow(window) || recoveryPrompt) return;
+  recoveryPrompt = true;
+  try {
+    const answer = await dialog.showMessageBox(window, {
+      type: 'warning',
+      message: t('desktop:error.windowExited'),
+      buttons: [t('common:retry'), t('common:cancel')],
+      cancelId: 1,
+    });
+    if (answer.response === 0) reloadConnection(window);
+    else if (currentWindow(window) && activeTray) {
+      retryOnShow = true;
+      window.hide();
+    }
+  } finally {
+    recoveryPrompt = false;
+  }
+}
 function showWindow() {
-  const window = BrowserWindow.getAllWindows()[0];
-  if (!window) return;
+  const window = shownWindow();
+  if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
   window.show();
+  if (!recoveryPrompt && (retryOnShow || window.webContents.isCrashed())) reloadConnection(window);
   window.focus();
 }
 app.on('second-instance', (_event, _argv, _directory, asked) =>
@@ -695,6 +736,8 @@ handle('proxy:connect', async (event, config) => {
   if (!config || typeof config.url !== 'string' || typeof config.fingerprint !== 'string')
     throw new Error('Invalid proxy configuration');
   const profileId = String(config.profileId ?? 'default');
+  const wasRecovering = recoveringProfiles.delete(profileId);
+  await rendererCleanup;
   const {
     openProxyBridge,
     mcpHub: mcpHubModule,
@@ -785,7 +828,18 @@ handle('proxy:connect', async (event, config) => {
       busyProfiles.delete(profileId);
       if (!event.sender.isDestroyed()) event.sender.send('proxy:closed', profileId);
     },
+    wasRecovering,
   );
+  if (typeof config.token === 'string' && config.token) {
+    liveCredentials.set(profileId, {
+      url: config.url,
+      fingerprint: config.fingerprint,
+      mode: config.mode === 'local' ? 'local' : 'remote',
+      token: config.token,
+    });
+  }
+  if (wasRecovering) log(`Connection renderer recovered (${profileId}).`);
+  if (!recoveringProfiles.size) recovering = false;
   unwatchForwards?.();
   unwatchForwards = rules.watchForwards(base, () => {
     connection.offerForwards?.();
@@ -822,7 +876,20 @@ handle('ccdt:open', async (_event, request) => {
   return openSession(request, { version: app.getVersion(), own: ownCcdt() });
 });
 // Each token uses the current OS account's secure storage. The old single login becomes the default profile.
-handle('profiles:load', () => loadProfiles(readSettings(), safeStorage));
+handle('profiles:load', () => {
+  const loaded = loadProfiles(readSettings(), safeStorage);
+  if (!recovering) return loaded;
+  const reconnectIds = [...recoveringProfiles];
+  if (!loaded) return null;
+  // Reuse live tokens on reload after a renderer crash, while respecting the latest
+  // remember and autoLogin settings saved on disk.
+  const profiles = loaded.profiles.map((profile) => {
+    const live = liveCredentials.get(profile.id);
+    if (!live || profile.token || live.url !== profile.url) return profile;
+    return { ...profile, token: live.token };
+  });
+  return { ...loaded, profiles, ...(reconnectIds.length ? { reconnectIds } : {}) };
+});
 handle('profiles:save', (_event, profiles) => {
   writeSettings({ connectionProfiles: encodeProfiles(profiles, safeStorage), login: undefined });
 });
@@ -879,118 +946,6 @@ function draftConfig(draft) {
     model: typeof draft?.model === 'string' && draft.model.trim() ? draft.model : saved.model,
     key: typeof draft?.key === 'string' && draft.key.trim() ? draft.key.trim() : saved.key,
   };
-}
-// Saved once the connection's window has signed in, which makes the connection more than a try (see `create` in
-// connections.cjs), and as its choices change. Only one connection signs in by itself, so choosing it here takes it
-// from another.
-handle('login:save', (event, login) => {
-  if (event.sender !== mainWindow?.webContents || !connectionId) return;
-  const remember = login?.remember === true && safeStorage.isEncryptionAvailable();
-  writeSettings({
-    login: {
-      url: String(login.url),
-      fingerprint: String(login.fingerprint),
-      mode: login.mode === 'local' ? 'local' : 'remote',
-      ...(remember ? { token: encrypt(login.token) } : {}),
-      usedAt: Date.now(),
-    },
-    pending: undefined,
-  });
-  connections.setAutoLogin(base, connectionId, remember && login.autoLogin === true);
-  takeShared();
-});
-// The sign-in window signs in to a service. One whose window is open in another process is shown there instead.
-// Here the connection's window is made, hidden, with the connection's storage, and connects; its reports go to the
-// sign-in window (see `signin:report`). A service new here gets a connection that stays a try until it signs in.
-// A process that has opened another connection's storage hands the sign-in to a new process.
-handle('launcher:start', async (event, form) => {
-  if (event.sender !== launcherWindow?.webContents || mainWindow) return {};
-  const login = {
-    url: String(form?.url ?? '').trim(),
-    fingerprint: String(form?.fingerprint ?? '').trim(),
-    mode: form?.mode === 'local' ? 'local' : 'remote',
-  };
-  // An earlier version's connection that kept no address takes the one given now.
-  const legacy = connections
-    .list(base)
-    .find((entry) => entry.id === form?.id && !connections.loginOf(base, entry.id));
-  const found = connections.find(base, login.url) ?? legacy ?? null;
-  if (
-    found &&
-    found.id !== tried &&
-    connections.running(base, found.id) &&
-    (await connections.tell(base, found.id, 'show'))
-  )
-    return { shown: connections.labelOf(base, found) || login.url };
-  const choices = { remember: form?.remember === true, autoLogin: form?.autoLogin === true };
-  if (tried !== null && found?.id !== tried) {
-    startProcess([], {
-      form: { ...login, token: String(form?.token ?? ''), ...choices },
-      signIn: true,
-      bounds: launcherWindow.getBounds(),
-    });
-    app.quit();
-    return {};
-  }
-  const token = String(form?.token ?? '').trim() || (found ? await savedToken(found.id) : '');
-  if (!token) return { error: t('desktop:error.noToken') };
-  if (mainWindow) return {};
-  let id = found?.id;
-  if (!id) id = connections.create(base, login);
-  else if (found === legacy) connections.writeSettings(base, id, { login, pending: Date.now() });
-  tried = connectionId = id;
-  connections.mark(base, id, true);
-  handed = { ...login, token, ...choices };
-  attemptToken = token;
-  log(`Signing in to ${login.url}.`);
-  const window = createWindow(`persist:${id}`, { width: 1240, height: 850, shown: false });
-  mainWindow = window;
-  window.on('closed', () => {
-    if (mainWindow === window) mainWindow = null;
-  });
-  window.webContents.on('render-process-gone', () => {
-    if (!entered && mainWindow === window)
-      endAttempt({ status: 'disconnected', error: t('desktop:error.windowExited') });
-  });
-  return {};
-});
-// The sign-in window is the size of its form, and wider while it shows this computer's settings; back from them, it
-// is where it was.
-let narrowBounds = null;
-handle('launcher:wide', (event, wide) => {
-  const window = launcherWindow;
-  if (!window || event.sender !== window.webContents) return;
-  if (wide === true && !narrowBounds) {
-    narrowBounds = window.getBounds();
-    const width = 960;
-    const height = Math.max(narrowBounds.height, 720);
-    window.setBounds({
-      x: Math.round(narrowBounds.x + (narrowBounds.width - width) / 2),
-      y: narrowBounds.y,
-      width,
-      height,
-    });
-  } else if (wide !== true && narrowBounds) {
-    window.setBounds(narrowBounds);
-    narrowBounds = null;
-  }
-});
-// The sign-in in progress is given up: the connection's window goes with its connection.
-handle('launcher:cancel', (event) => {
-  if (event.sender === launcherWindow?.webContents && !entered) endAttempt(null);
-});
-function endAttempt(report) {
-  const window = mainWindow;
-  mainWindow = null;
-  handed = null;
-  if (connectionId) connections.mark(base, connectionId, false);
-  connectionId = null;
-  void closeBridge();
-  if (window && !window.isDestroyed()) window.destroy();
-  if (report) {
-    log(`Signing in failed: ${report.error ?? ''}`);
-    launcherWindow?.webContents.send('signin:report', report);
-  }
 }
 const answer = (work) =>
   Promise.resolve()
@@ -1455,9 +1410,12 @@ handle('service:probe', async (_event, config) => {
   return probeService(config, { resolveProxy: (url) => session.defaultSession.resolveProxy(url) });
 });
 ipcMain.handle('proxy:disconnect', async (_event, profileId = 'default') => {
-  busyProfiles.delete(String(profileId));
-  closePanel(profileId);
-  await bridges.disconnect(String(profileId));
+  const id = String(profileId);
+  busyProfiles.delete(id);
+  liveCredentials.delete(id);
+  recoveringProfiles.delete(id);
+  closePanel(id);
+  await bridges.disconnect(id);
   if (!bridges.generations.size) await releaseMcpHub();
 });
 
@@ -1550,19 +1508,37 @@ app.whenReady().then(async () => {
     ]).popup({ window });
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.on('render-process-gone', (_event, details) => {
+    if (!currentWindow(window)) return;
+    log(`Connection renderer exited (${details.reason}, ${details.exitCode}).`);
+    if (details.reason === 'clean-exit') return;
+    // Let the server keep running turns across a lost renderer. Closing normally sends leave.
+    for (const id of bridges.entries.keys()) recoveringProfiles.add(id);
+    busyProfiles.clear();
+    panelFiles.closeAll();
+    // Finish clearing old execution channels' online markers before opening new ones.
+    rendererCleanup = bridges.close(true).catch(() => log('Lost renderer bridge cleanup failed.'));
+    if (Date.now() - lastRecovery < 60_000) void retryConnection(window);
+    else reloadConnection(window);
+  });
+  window.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
+    if (!mainFrame || code === -3 || !currentWindow(window)) return;
+    log(`Connection page load failed (${code}).`);
+    void retryConnection(window);
+  });
   window.loadFile(path.join(__dirname, '../dist/index.html'));
   void updater.onWindowReady?.();
 
   // Long tasks keep running with the window closed: closing hides it, and the tray icon brings it back or quits.
   const closeToTray = () => readComputer().closeToTray !== false;
   // The macOS menu bar takes a small shape in one colour, which it tints itself for light and dark.
-  const tray = new Tray(
+  const tray = (activeTray = new Tray(
     process.platform === 'darwin'
       ? require('./tray-icon.cjs').terminalTemplate(nativeImage)
       : nativeImage
           .createFromPath(path.join(__dirname, 'icon.png'))
           .resize({ width: 32, height: 32 }),
-  );
+  ));
   const buildMenu = () =>
     tray.setContextMenu(
       Menu.buildFromTemplate([

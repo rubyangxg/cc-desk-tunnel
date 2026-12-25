@@ -51,3 +51,16 @@ test('a cancelled in-flight bridge never replaces its successor or another servi
   assert.equal(pool.entries.get('b'), b);
   await pool.close();
 });
+
+test('close(true) passes notify=true so renderer recovery keeps server turns running', async () => {
+  const pool = new BridgePool();
+  const flags = [];
+  await pool.connect('a', async () => ({ close: async (notify) => flags.push(['a', notify]) }));
+  await pool.connect('b', async () => ({ close: async (notify) => flags.push(['b', notify]) }));
+  await pool.close(true);
+  assert.equal(pool.entries.size, 0);
+  assert.deepEqual(flags, [
+    ['a', true],
+    ['b', true],
+  ]);
+});

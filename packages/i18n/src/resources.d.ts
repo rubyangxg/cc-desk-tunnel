@@ -1169,7 +1169,6 @@ export type Resources = {
     error: {
       imageTooLarge: '只能粘贴不超过 20 MB 的图片。';
       notFolder: '不是文件夹。';
-      noToken: '请输入服务凭据。';
       windowExited: '连接窗口意外退出，请再试一次。';
       connectionGone: '这个连接已不存在。';
       connectionInUse: '不能删除正在使用的连接。';
@@ -6374,7 +6373,6 @@ export type Messages = {
   'desktop:dialog.plainFolder': Record<string, never>;
   'desktop:error.imageTooLarge': Record<string, never>;
   'desktop:error.notFolder': Record<string, never>;
-  'desktop:error.noToken': Record<string, never>;
   'desktop:error.windowExited': Record<string, never>;
   'desktop:error.connectionGone': Record<string, never>;
   'desktop:error.connectionInUse': Record<string, never>;

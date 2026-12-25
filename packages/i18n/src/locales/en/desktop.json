@@ -12,7 +12,6 @@
   "error": {
     "imageTooLarge": "Only images up to 20 MB can be pasted.",
     "notFolder": "Not a folder.",
-    "noToken": "Enter the service token.",
     "windowExited": "The connection window quit unexpectedly. Please try again.",
     "connectionGone": "This connection no longer exists.",
     "connectionInUse": "A connection in use can’t be removed."
