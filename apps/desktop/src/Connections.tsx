@@ -124,15 +124,17 @@ export function App() {
         const saved: ConnectionProfiles | null = window.desktop
           ? await window.desktop.loadProfiles()
           : JSON.parse(localStorage.getItem(storageKey) ?? 'null');
-        const next = saved?.profiles.length
-          ? saved
+        const reconnectIds = new Set(saved?.reconnectIds ?? []);
+        const next: ConnectionProfiles = saved?.profiles.length
+          ? { profiles: saved.profiles, activeId: saved.activeId }
           : { profiles: [blankProfile('default', '默认代理服务')], activeId: 'default' };
         if (window.desktop && !window.desktop.dev)
           next.profiles = next.profiles.map((profile) => ({ ...profile, mode: 'remote' }));
-        const auto = next.profiles.some(
-          (profile) => profile.autoLogin && profile.remember && !!profile.token,
-        );
-        if (auto && pool.config.enabled) {
+        const recovering = reconnectIds.size > 0;
+        const auto =
+          recovering ||
+          next.profiles.some((profile) => profile.autoLogin && profile.remember && !!profile.token);
+        if (!recovering && auto && pool.config.enabled) {
           const quotas = await pool.refresh(next.profiles);
           const preferred = poolCandidates(next.profiles, quotas, pool.config)[0];
           if (preferred) next.activeId = preferred.id;
@@ -140,7 +142,13 @@ export function App() {
         if (cancelled) return;
         latest.current = next;
         setCollection(next);
-        setViews({ [next.activeId]: emptyView(auto) });
+        const initialViews: Record<string, View> = {
+          [next.activeId]: emptyView(recovering ? reconnectIds.has(next.activeId) : auto),
+        };
+        for (const profile of next.profiles)
+          if (reconnectIds.has(profile.id) && profile.token)
+            initialViews[profile.id] = emptyView(true);
+        setViews(initialViews);
         setActivated(auto);
       } catch {
         if (!cancelled) setError('代理服务配置读取失败，请重启客户端后重试。');

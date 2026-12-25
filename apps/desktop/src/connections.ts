@@ -8,7 +8,11 @@ export type ConnectionForm = {
 };
 
 export type ConnectionProfile = ConnectionForm & { id: string; name: string };
-export type ConnectionProfiles = { profiles: ConnectionProfile[]; activeId: string };
+export type ConnectionProfiles = {
+  profiles: ConnectionProfile[];
+  activeId: string;
+  reconnectIds?: string[];
+};
 
 // The original service keeps the existing drafts and scheduled tasks.
 export function profileKey(key: string, id: string) {
