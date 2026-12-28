@@ -91,6 +91,7 @@ const areas = {
     ui: 'device-names device-quiet',
   },
   idle: { desktop: 'idle', server: 'idle-compaction', ui: 'idle-compaction compaction' },
+  limit: { server: 'quota-refresh', cli: 'agent' },
   account: {
     desktop: 'notes-quota macos-usage',
     server: 'usage native-account credentials',

@@ -758,6 +758,14 @@ export const subagentSummarySchema = z.object({
 });
 export type SubagentSummary = z.infer<typeof subagentSummarySchema>;
 
+// The plan quota ended the session's last turn, or that of the terminal that has it, and resets then. `continues`:
+// the service takes the session up again once it did, unless the user cancels it (`run.continue.cancel`) or begins
+// something else; the CLI of a terminal waits by itself.
+export const usageLimitSchema = z.object({
+  resetsAt: timestamp,
+  continues: z.literal(true).optional(),
+});
+export type UsageLimit = z.infer<typeof usageLimitSchema>;
 export const sessionSchema = z.object({
   id,
   title: z.string().min(1).max(120),
@@ -781,6 +789,7 @@ export const sessionSchema = z.object({
   queued: z
     .object({ count: z.number().int().positive().max(QUEUE_ITEM_LIMIT), paused: z.boolean() })
     .optional(),
+  usageLimit: usageLimitSchema.optional(),
   // The directory on the service that Claude Code works in, under its native/ folder: the one of the session's
   // project, which all sessions of the project share. A fork keeps it from the session it was forked from.
   // Sessions from before projects had one leave it out and work in a directory named after themselves.
@@ -1556,6 +1565,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     .strict(),
   // Takes up a session whose last turn was stopped or cut off, without the user writing a message.
   z.object({ type: z.literal('run.continue'), ...request, sessionId: id }).strict(),
+  // The session is not to be taken up by itself once the plan quota resets (`usageLimit.continues`).
+  z.object({ type: z.literal('run.continue.cancel'), ...request, sessionId: id }).strict(),
   z
     .object({
       type: z.literal('run.task.stop'),

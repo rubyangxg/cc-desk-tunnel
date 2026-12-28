@@ -26,7 +26,12 @@ declare global {
         callback: (key: keyof import('./shared.ts').Shared, value: unknown) => void,
       ) => () => void;
       // The sessions running in this window, for the other connections' windows to warn about.
-      setBusy: (runs: import('./shared.ts').Run[], profileId?: string) => Promise<void>;
+      // `ending`: what quitting the program ends of this connection's sessions, to warn about then.
+      setBusy: (
+        runs: import('./shared.ts').Run[],
+        profileId?: string,
+        ending?: import('./shared.ts').Ending,
+      ) => Promise<void>;
       // Each connection is a window of its own; `open` tells whether it is running now.
       connections: () => Promise<import('./shared.ts').ListedConnection[]>;
       createConnection: (name: string) => Promise<import('./shared.ts').ListedConnection[]>;
