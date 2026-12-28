@@ -115,7 +115,7 @@ import { fiveHour, quotaBlock } from './accountPool.ts';
 import { exportSession } from './exportSession.ts';
 import { historyKey, joinedHistory, sharedHistory } from './sharedHistory.ts';
 import type { SharedHistory } from './sharedHistory.ts';
-import { onSharedChange, saveShared, shared, useShared } from './shared.ts';
+import { endingOf, onSharedChange, saveShared, shared, useShared } from './shared.ts';
 import ExportDialog from './ExportDialog.tsx';
 import { useNotifications } from './notifications.ts';
 import SyncDialog from './SyncDialog.tsx';
@@ -692,15 +692,18 @@ export function App({
   // the others what it has running, and says so when another's session works where the shown one does. A
   // session this window lists too is the same service's and no other. Closed, the note stays closed for the
   // shown session until a session it did not name works there too.
-  const running = JSON.stringify(
+  // The program itself is told what quitting it would end, so that it can ask first.
+  const running = JSON.stringify([
     connected
       ? sessions
           .filter((session) => session.activeRun)
           .map((session) => ({ id: session.id, folder: session.projectPath }))
       : [],
-  );
+    endingOf(connected ? sessions : [], connected ? (state.pool?.quotaWaits ?? []) : []),
+  ]);
   useEffect(() => {
-    void window.desktop?.setBusy(JSON.parse(running), profileId);
+    const [runs, ending] = JSON.parse(running);
+    void window.desktop?.setBusy(runs, profileId, ending);
   }, [running]);
   const overlaps = (one: string, other: string) =>
     pathKey(one) === pathKey(other) || isInside(one, [other]) || isInside(other, [one]);
@@ -1376,6 +1379,9 @@ export function App({
     !!quota?.rateLimits,
     refreshing,
   ]);
+  // Another sign-in may well read what this one could not.
+  useEffect(() => setQuotaError(null), [state.account?.authMethod, state.account?.use]);
+  // The service's idle compaction setting decides which reminder a session shows.
   useEffect(() => {
     if (nativeMode && connected && state.features.includes('idle-compaction'))
       void client.request({ type: 'compaction.get' }).catch(() => {});
@@ -1703,9 +1709,10 @@ export function App({
         setCcdtNeeded(opened.status === 'outdated' ? { installed: opened.installed } : {});
     });
   }
-  // `quota`: asked for on the account page, which reads the plan quota anew.
+  // Through any session, whichever computer it is on: the account is the same. `quota`: asked for on the account page,
+  // which reads the plan quota anew.
   async function refreshStatus(
-    sessionId = selected?.id ?? sessions[0]?.id,
+    sessionId = quotaSession?.id,
     quota = false,
     reportError: (error: string | RequestInterruptedError) => void = setError,
   ) {
@@ -1731,11 +1738,11 @@ export function App({
       setRefreshing(false);
     }
   }
-  // `quota`: read the plan quota anew (the refresh button); without it the service answers with what it holds.
+  // `quota`: read the plan quota anew (the refresh button); without it the service answers with what it holds. What
+  // went wrong is told on the account page alone, until the next refresh.
   function refreshQuota(quota = true) {
-    if (!connected || signedOut || apiKeyUsed || !quotaSession || statusPending.current) return;
     setQuotaError(null);
-    void refreshStatus(quotaSession.id, quota, (error) =>
+    void refreshStatus(undefined, quota, (error) =>
       setQuotaError(
         error instanceof RequestInterruptedError
           ? error.describe(client.state.status === 'connected')
@@ -3095,6 +3102,7 @@ export function App({
         connected={connected}
         emptyMessage={signedOut ? t('nav:quota.signedOut') : undefined}
         apiKey={apiKeyUsed}
+        setupToken={state.account?.authMethod === 'oauth_token'}
         onOpen={() => open('settings', 'account')}
       />
     ) : undefined;

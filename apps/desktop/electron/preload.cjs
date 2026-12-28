@@ -52,7 +52,8 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('shared:changed', listener);
     return () => ipcRenderer.removeListener('shared:changed', listener);
   },
-  setBusy: (runs, profileId) => invoke('busy:set', runs, profileId),
+  // `ending`: what quitting the program ends of this connection's sessions (see `endedByLeaving`).
+  setBusy: (runs, profileId, ending) => invoke('busy:set', runs, profileId, ending),
   connections: () => invoke('connections:list'),
   createConnection: (name) => invoke('connections:create', name),
   openConnection: (id) => invoke('connections:open', id),

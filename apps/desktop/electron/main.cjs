@@ -5,6 +5,7 @@ const {
   Notification,
   Tray,
   nativeImage,
+  powerMonitor,
   powerSaveBlocker,
   safeStorage,
   session,
@@ -826,6 +827,7 @@ handle('proxy:connect', async (event, config) => {
       ),
     () => {
       busyProfiles.delete(profileId);
+      endingProfiles.delete(profileId);
       if (!event.sender.isDestroyed()) event.sender.send('proxy:closed', profileId);
     },
     wasRecovering,
@@ -1265,8 +1267,12 @@ nativeTheme.on('updated', () => {
   }
 });
 // The sessions this connection has running, with their folders: see `busy` in connections.cjs.
-handle('busy:set', (_event, runs, profileId = 'default') => {
+handle('busy:set', (_event, runs, profileId = 'default', ending) => {
   busyProfiles.set(String(profileId), Array.isArray(runs) ? runs : []);
+  endingProfiles.set(String(profileId), {
+    working: Number(ending?.working) || 0,
+    waiting: Number(ending?.waiting) || 0,
+  });
   connections.mark(
     base,
     connectionId,
@@ -1389,14 +1395,21 @@ handle('update:install', async (event, version, profileId = 'default') => {
   if (!(await allowQuitWithBackgroundServices(BrowserWindow.fromWebContents(event.sender)))) {
     return { cancelled: true };
   }
-  return updater.install(version, {
-    bridge: bridges.last.get(String(profileId)),
-    report(step) {
-      if (event.sender.isDestroyed()) return;
-      if (step.reason !== undefined) step = { ...step, reason: words.say(step.reason) };
-      event.sender.send('update:progress', { profileId: String(profileId), ...step });
-    },
-  });
+  let installed;
+  try {
+    installed = await updater.install(version, {
+      bridge: bridges.last.get(String(profileId)),
+      report(step) {
+        if (event.sender.isDestroyed()) return;
+        if (step.reason !== undefined) step = { ...step, reason: words.say(step.reason) };
+        event.sender.send('update:progress', { profileId: String(profileId), ...step });
+      },
+    });
+    return installed;
+  } finally {
+    // Without the upgrade the program stays, and quitting it later is asked about anew.
+    if (!installed || installed.cancelled) quitConfirmed = false;
+  }
 });
 ipcMain.on('update:ready', (event) => {
   if (BrowserWindow.fromWebContents(event.sender)) updater.onRendererReady?.();
@@ -1412,6 +1425,7 @@ handle('service:probe', async (_event, config) => {
 ipcMain.handle('proxy:disconnect', async (_event, profileId = 'default') => {
   const id = String(profileId);
   busyProfiles.delete(id);
+  endingProfiles.delete(id);
   liveCredentials.delete(id);
   recoveringProfiles.delete(id);
   closePanel(id);
@@ -1447,6 +1461,8 @@ app.whenReady().then(async () => {
       })
       .catch((error) => log(`ccdt command not linked: ${error.message}`));
   setInterval(takeShared, 2000);
+  // A system that shuts down is not held up by a question (macOS and Linux; Windows ends the program without asking it).
+  powerMonitor.on('shutdown', () => (quitConfirmed = true));
   applicationMenu();
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
     callback(false),
@@ -1515,6 +1531,7 @@ app.whenReady().then(async () => {
     // Let the server keep running turns across a lost renderer. Closing normally sends leave.
     for (const id of bridges.entries.keys()) recoveringProfiles.add(id);
     busyProfiles.clear();
+    endingProfiles.clear();
     panelFiles.closeAll();
     // Finish clearing old execution channels' online markers before opening new ones.
     rendererCleanup = bridges.close(true).catch(() => log('Lost renderer bridge cleanup failed.'));
@@ -1572,7 +1589,7 @@ app.whenReady().then(async () => {
   refreshTray = buildMenu;
   window.on('close', (event) => {
     if (quitting) return;
-    if (!quitConfirmed && runningBgCount() > 0) {
+    if (!quitConfirmed && endedByQuitting().length) {
       event.preventDefault();
       void confirmAndQuit(window);
       return;
@@ -1595,6 +1612,25 @@ let quitting = false;
 let exiting = false;
 let quitConfirmed = false;
 let confirmingQuit = null;
+// What each connection (profile) last said of the sessions that quitting ends (see `endedByLeaving` in shared.ts).
+const endingProfiles = new Map();
+function sessionsEnding() {
+  const total = { working: 0, waiting: 0 };
+  for (const ending of endingProfiles.values()) {
+    total.working += ending.working;
+    total.waiting += ending.waiting;
+  }
+  return total;
+}
+// What quitting ends, a line for each kind; nothing to ask about where there is none.
+function endedByQuitting({ working, waiting } = sessionsEnding()) {
+  const services = runningBgCount();
+  return [
+    services > 0 && t('desktop:bg.quitQuestion', { count: services }),
+    working > 0 && t('desktop:bg.quitWorking', { count: working }),
+    waiting > 0 && t('desktop:bg.quitWaiting', { count: waiting }),
+  ].filter(Boolean);
+}
 function shownWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
   return BrowserWindow.getAllWindows()[0];
@@ -1602,12 +1638,12 @@ function shownWindow() {
 async function allowQuitWithBackgroundServices(
   parentWindow = shownWindow(),
   confirmLabel = t('desktop:bg.quitConfirm'),
+  sessions = sessionsEnding(),
 ) {
-  if (quitConfirmed || runningBgCount() === 0) return true;
+  const ended = endedByQuitting(sessions);
+  if (quitConfirmed || !ended.length) return true;
   if (confirmingQuit) return confirmingQuit;
   confirmingQuit = (async () => {
-    const count = runningBgCount();
-    if (count === 0) return true;
     const targetWindow =
       parentWindow && !parentWindow.isDestroyed() && parentWindow.isVisible()
         ? parentWindow
@@ -1618,7 +1654,7 @@ async function allowQuitWithBackgroundServices(
       defaultId: 0,
       cancelId: 1,
       noLink: true,
-      message: t('desktop:bg.quitQuestion', { count }),
+      message: ended.join('\n'),
     };
     const { response } = targetWindow
       ? await dialog.showMessageBox(targetWindow, options)
@@ -1633,15 +1669,16 @@ async function allowQuitWithBackgroundServices(
   });
   return confirmingQuit;
 }
-async function confirmAndQuit(parentWindow = shownWindow()) {
-  if (await allowQuitWithBackgroundServices(parentWindow)) {
+async function confirmAndQuit(parentWindow = shownWindow(), sessions = sessionsEnding()) {
+  if (await allowQuitWithBackgroundServices(parentWindow, undefined, sessions)) {
+    quitConfirmed = true;
     app.quit();
     return true;
   }
   return false;
 }
 app.on('before-quit', (event) => {
-  if (!quitConfirmed && runningBgCount() > 0) {
+  if (!quitConfirmed && endedByQuitting().length) {
     event.preventDefault();
     void confirmAndQuit();
     return;

@@ -109,6 +109,15 @@ export function endStrays(profile: string) {
     `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '${pattern}' -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
   ]);
 }
+// Ends the program where a session may still be at work, which quitting asks about first.
+export async function closeAtWork(application: ElectronApplication) {
+  await application
+    .evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+    })
+    .catch(() => {});
+  await application.close();
+}
 // Personal architecture has no separate launcher window; the login page is the first window.
 export async function signInWindow(application: ElectronApplication) {
   const page = await application.firstWindow();

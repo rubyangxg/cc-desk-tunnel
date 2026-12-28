@@ -1778,8 +1778,8 @@ export class SessionStore {
     return session;
   }
   private save(session: Session) {
-    // What is queued is read from the queue each time, never kept with the session.
-    const { queued: _, ...kept } = session;
+    // What is queued, and the quota waited for, are looked up each time, never kept with the session.
+    const { queued: _queued, usageLimit: _limit, ...kept } = session;
     const record = JSON.stringify(kept);
     this.database.prepare('UPDATE sessions SET metadata = ? WHERE id = ?').run(record, session.id);
     const entry = this.known.get(session.id);

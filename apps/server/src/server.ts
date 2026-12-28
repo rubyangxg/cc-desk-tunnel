@@ -104,7 +104,7 @@ import {
   probeFailureMessages,
   trackTask,
 } from './diagnostics.ts';
-import { phrase, type Words } from '@cc-desk-tunnel/i18n';
+import { phrase, type Phrase, type Words } from '@cc-desk-tunnel/i18n';
 import { HistoryDelivery } from './history-delivery.ts';
 import { IdleCompactions } from './idle-compaction.ts';
 import { readIdentity, writeIdentity } from './identity.ts';
@@ -142,6 +142,7 @@ import {
   terminalHooks,
   terminalSettings,
   watchPath,
+  CONTINUE,
 } from './terminal-transcript.ts';
 import { Plugins } from './plugins.ts';
 import { inOrder } from './question.ts';
@@ -163,6 +164,8 @@ import { ANSWER_MS, forwardSocket, listenForwardRequests, portFree } from './for
 import type { ForwardOutcome } from './forward-command.ts';
 import { bgSocket, listenBgRequests, quoteShellCommand } from './bg-command.ts';
 import type { BgCommandOutcome } from './bg-command.ts';
+import { listenSqlRequests, sqlSocket } from './sql-command.ts';
+import { SqlQueries } from './sql-query.ts';
 import { FileService } from './files.ts';
 import type { FilesOptions } from './files.ts';
 import type { TunnelOptions } from './tunnel.ts';
@@ -265,6 +268,8 @@ export type Run = {
   // Approvals and questions answered already: a second answer, from another window or computer, came late.
   answered: Set<string>;
   cancelReason?: Words;
+  // The run is a /compact, which there is nothing to continue of.
+  compact: boolean;
   // The service's own compaction of an idle session, as long as nobody sends a message into it: plugins hear nothing
   // of it.
   unasked?: boolean;
@@ -374,11 +379,6 @@ export type ServerOptions = {
 const REMEMBERED = 256;
 // How much unfinished output a run holds before recording it, in characters.
 const OPEN_LIMIT = 64 * 1024;
-// What the "continue" button sends in the user's place. The turn before it was stopped or cut off, and a
-// command that was under way then may or may not have taken effect.
-const CONTINUE =
-  'Continue from where the last turn stopped. A command that was running when it stopped may or may not have taken effect: check its result before repeating it.';
-
 export function createProxyServer(options: ServerOptions) {
   if (options.token.length < 24)
     throw new Error('PROXY_TOKEN must contain at least 24 characters.');
@@ -413,6 +413,8 @@ export function createProxyServer(options: ServerOptions) {
     if (quota.rateLimits?.available) usage.observe(quota.rateLimits);
     broadcast({ type: 'quota', ...quota });
   };
+  // Each reading of the quota is kept to look back on (see usage.ts).
+  quotas.reported = (reading) => usage.keep(reading);
   // One run or one terminal per session, each a CLI process of its own in the session's directory. What reads
   // or changes the state the CLI keeps for all of them — a status read or session change (`mutations`), an
   // account change — waits until none is going.
@@ -1030,7 +1032,7 @@ export function createProxyServer(options: ServerOptions) {
             const probeId =
               account.id === 'default' ? '00000000-0000-4000-8000-000000000000' : account.id;
             try {
-              const events = await readNativeStatus(
+              const { events } = await readNativeStatus(
                 claude,
                 store.directory,
                 probeId,
@@ -1310,6 +1312,7 @@ export function createProxyServer(options: ServerOptions) {
   // terminal holds is compacted there (`compactTerminal`), and when the terminal ends first, its last turn is looked
   // at again. An account known to be out of quota would only refuse it, leaving the session a /compact and an error:
   // it is not sent, and the cache lapses as it would have.
+  // Nor is a session that waits for the quota compacted, here or by its terminal's CLI, until that is over.
   function compactIdle(sessionId: string, stillDue: () => boolean) {
     if (closing || !options.claude) return;
     const terminal = terminals.get(sessionId);
@@ -1550,8 +1553,8 @@ export function createProxyServer(options: ServerOptions) {
       if (runs.get(run.sessionId) === run) end(run);
     });
   }
+  // The adapter closes the input itself: before that the CLI is told to drop its work (see `dropWork`).
   function end(run: Run) {
-    run.input?.close();
     run.controller.abort();
     for (const decide of run.approvals.values()) decide(false);
     run.approvals.clear();
@@ -1999,7 +2002,6 @@ export function createProxyServer(options: ServerOptions) {
         );
       }
       // The quota is the subscription's; an API key has none.
-      if (readCredentials(store.directory).use !== before) quotas.clear();
       await publishAccount();
       return;
     }
@@ -2104,6 +2106,10 @@ export function createProxyServer(options: ServerOptions) {
       throw new DomainError('native_unavailable', phrase('service:simulation.noAccountState'));
     // An API key has no plan quota to read.
     const quota = command.quota && readCredentials(store.directory).use !== 'api-key';
+    // Whoever asked for the quota is told why none came. What was read all the same, the service has taken in by then.
+    const answer = (unread?: Phrase) => {
+      if (quota && unread) throw new DomainError('quota_unread', unread);
+    };
     // During a run its own CLI answers, so quota can be reread without waiting for the turn to end.
     const active =
       runs.get(command.sessionId) ??
@@ -2114,7 +2120,7 @@ export function createProxyServer(options: ServerOptions) {
             (store.get(command.sessionId).session.accountId ?? 'default'),
       );
     if (active?.controls.refresh && !mutations.size) {
-      await active.controls.refresh(quota);
+      answer(await active.controls.refresh(quota));
       return;
     }
     // A terminal's session is read by a CLI of its own that does not take it up (its figures stay as they were).
@@ -2127,7 +2133,7 @@ export function createProxyServer(options: ServerOptions) {
     const closed = () => controller.abort();
     peer.socket.once('close', closed);
     try {
-      const events = await readNativeStatus(
+      const { events, unread } = await readNativeStatus(
         pool!.options(store.get(command.sessionId).session.accountId ?? 'default'),
         store.directory,
         nativeRoot(command.sessionId),
@@ -2145,6 +2151,7 @@ export function createProxyServer(options: ServerOptions) {
           send(peer, { type: 'session.event', event });
       }
       updated(command.sessionId);
+      answer(unread);
     } finally {
       peer.socket.removeListener('close', closed);
       mutations.delete(command.sessionId);
@@ -3000,6 +3007,7 @@ export function createProxyServer(options: ServerOptions) {
       active.input.assertWritable();
       peer?.subscriptions.add(command.sessionId);
       active.unasked = false;
+      active.compact = false;
       active.countdowns.reset();
       emit(active, { type: 'message.user', messageId: command.requestId, text, scenario });
       goalIntent(active, text);
@@ -3046,6 +3054,7 @@ export function createProxyServer(options: ServerOptions) {
       device,
       connectionId: peer?.id ?? serverDevice.id,
       unasked: origin === 'idle',
+      compact: command.type === 'session.compact',
       controller: new AbortController(),
       toolFinished: false,
       approvals: new Map(),
@@ -3756,6 +3765,10 @@ export function createProxyServer(options: ServerOptions) {
       case 'session.status':
         await readStatus(peer, command);
         return command.sessionId;
+      case 'run.continue.cancel':
+        // No automatic continuation after the plan quota is scheduled here: personal waits for the quota
+        // inside the run itself (waitForQuotaReset), so there is nothing to cancel.
+        return command.sessionId;
       // Whatever the session is doing: a run that is too loud is what one mutes.
       case 'session.mute':
         broadcast({
@@ -3996,7 +4009,7 @@ export function createProxyServer(options: ServerOptions) {
         const moved = store.move(command.sessionId, command.projectPath, device);
         if (session.device?.id !== device.id) mcpFailureNotified.delete(command.sessionId);
         if (device.id === serverDevice.id) sessionMcps.delete(command.sessionId);
-        broadcast({ type: 'session.updated', session: moved });
+        updated(command.sessionId);
         announceProjects();
         break;
       }
@@ -4731,6 +4744,9 @@ export function createProxyServer(options: ServerOptions) {
     { peer: Peer; device: string; answer: (accepted?: boolean) => void }
   >();
   let forwardRequests: { close(): Promise<void> } | undefined;
+  // Claude's queries of the database (sql-command.ts).
+  const sqlQueries = new SqlQueries(join(store.directory, 'sessions.sqlite'));
+  let sqlRequests: { close(): Promise<void> } | undefined;
   // Puts a forward Claude asks for to the user, in the desktop client of the computer it is for, and says how it
   // ended; once the user agreed, whether it listens. The computer is the session's own, or one a host name of
   // `devices` names.
@@ -4997,6 +5013,7 @@ export function createProxyServer(options: ServerOptions) {
       }
       if (!seat.peers.size) {
         markBgDeviceAway(seat.device, peer.left);
+        // Leaving on purpose stops what the computer does, as it does its runs; a lost connection does not.
         const waiting =
           [...runs.values()].some((run) => run.device === seat.device) ||
           [...terminals.values()].some((terminal) => terminal.device === seat.device);
@@ -5004,7 +5021,7 @@ export function createProxyServer(options: ServerOptions) {
           options.claude ? 'service:stopped.disconnectedNative' : 'service:stopped.disconnected',
         );
         if (peer.left || !waiting || !graceMs) vacate(seat, gone);
-        else
+        else {
           seat.away = setTimeout(
             () =>
               vacate(
@@ -5013,6 +5030,9 @@ export function createProxyServer(options: ServerOptions) {
               ),
             graceMs,
           );
+          // A service that stops drops its connections as well: this must not keep its process waiting.
+          seat.away.unref();
+        }
       }
     }
     for (const sessionId of withdrawn) refreshRunMcp(runs.get(sessionId));
@@ -5303,6 +5323,12 @@ export function createProxyServer(options: ServerOptions) {
             return undefined;
           },
         );
+        sqlRequests = await listenSqlRequests(sqlSocket(store.directory), (sql, signal) =>
+          sqlQueries.run(sql, signal),
+        ).catch((error: Error) => {
+          console.warn(`Claude's queries of the database are not taken: ${error.message}`);
+          return undefined;
+        });
       }
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
@@ -5335,6 +5361,7 @@ export function createProxyServer(options: ServerOptions) {
         waiter.finish({ outcome: 'offline', computer: waiter.computer });
       const forwardsClosed = forwardRequests?.close();
       const bgClosed = bgRequests?.close();
+      const sqlClosed = Promise.all([sqlRequests?.close(), sqlQueries.close()]);
       compactions.clear();
       const cleanup = [
         ...[...peers].map((peer) => peer.tunnel?.close()),
@@ -5351,6 +5378,7 @@ export function createProxyServer(options: ServerOptions) {
       await usageReceiver?.close();
       await forwardsClosed;
       await bgClosed;
+      await sqlClosed;
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),

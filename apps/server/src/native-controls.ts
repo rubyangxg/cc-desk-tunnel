@@ -21,6 +21,12 @@ type UsageReading = Awaited<
 >;
 type Windows = NonNullable<AccountQuota['rateLimits']>['windows'];
 export type ObservedQuota = { windows: Windows; measuredAt: string };
+// One reading as its source gave it: a reply's event, a terminal's status line, or a read of `/usage`, which can also
+// bring nothing (`error`, the key of the phrase that says why). A read is as of when it began.
+export type QuotaReading = ObservedQuota & {
+  source: 'reply' | 'terminal' | 'query';
+  error?: string;
+};
 // `seven_day_overage_included` is the weekly window of the models the plan counts apart. The response headers do not
 // say which models those are, so it keeps its own name rather than one guessed after native `/usage`, which names the
 // same window after the model the server calls it by.
@@ -45,11 +51,7 @@ export function loginOf(account: AccountInfo, accountScope = '') {
 // `unifiedWindows` names every window of the response; it is not in the SDK's published type. Without it the event
 // speaks for one window. Utilization comes as a fraction and the reset as Unix seconds. The percent keeps one
 // decimal, as the CLI gives its status line: a bare `* 100` turns 0.07 into 7.000000000000001.
-export function observedQuota(
-  event: SDKRateLimitEvent,
-  previous: ObservedQuota | null,
-  now = Date.now(),
-): ObservedQuota | null {
+function eventWindows(event: SDKRateLimitEvent): Windows {
   const info = event.rate_limit_info as SDKRateLimitEvent['rate_limit_info'] & {
     unifiedWindows?: Record<string, UnifiedWindow | undefined>;
   };
@@ -58,7 +60,7 @@ export function observedQuota(
     : info.rateLimitType && info.rateLimitType !== 'overage'
       ? [[info.rateLimitType, info]]
       : [];
-  const windows = named.flatMap(([name, window]) =>
+  return named.flatMap(([name, window]) =>
     window && Number.isFinite(window.utilization)
       ? [
           {
@@ -69,7 +71,13 @@ export function observedQuota(
         ]
       : [],
   );
-  return merged(windows, previous, now);
+}
+export function observedQuota(
+  event: SDKRateLimitEvent,
+  previous: ObservedQuota | null,
+  now = Date.now(),
+): ObservedQuota | null {
+  return merged(eventWindows(event), previous, now);
 }
 
 // A window a reading leaves out keeps its last reading until it resets (see `unexpired`).
@@ -162,20 +170,21 @@ function planQuota(
   return { available: usage.rate_limits_available, windows, measuredAt };
 }
 
-// What a reading gets of the quota: what the service holds, why a read it made failed, and the CLI's whole
-// answer if that CLI was the one asked, whose session totals are then this session's.
+// What a reading gets of the quota: what the service holds, why the read it made or waited for brought none, and the
+// CLI's whole answer if that CLI was the one asked, whose session totals are then this session's.
 export type QuotaAnswer = {
   rateLimits: AccountQuota['rateLimits'];
   error?: Phrase;
   usage?: UsageReading;
 };
 
-// A read of the plan quota through some CLI: when it began, what it gave, and why it failed if it did.
+// A read of the plan quota through some CLI: when it began, what it gave, and why it failed if it did. That the plan
+// quota does not apply is an answer, not a failure.
 type Read = {
   at: number;
   rateLimits: AccountQuota['rateLimits'];
   error?: Phrase;
-  pending?: Promise<unknown>;
+  pending?: Promise<QuotaAnswer>;
 };
 
 // The limits that hold one model's weekly use: a refusal under one leaves requests with the other models.
@@ -207,6 +216,9 @@ export class Quotas {
   changed: (quota: AccountQuota, scope?: string) => void = () => {};
   private told = new Map<string, string>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Told of each reading as it comes, ahead of `changed`: what the service holds puts the readings together, so it
+  // does not say which window was read when, nor by whom.
+  reported: (reading: QuotaReading) => void = () => {};
   constructor(interval = 60_000) {
     this.interval = interval;
   }
@@ -271,6 +283,7 @@ export class Quotas {
     this.heard(login);
     this.limits.set(login, { info: event.rate_limit_info, at: now });
     this.observed.observe(login, event, now);
+    this.report('reply', eventWindows(event), now);
     this.tell(now, login);
   }
   // Whether the account last heard can take no request now, as far as the service knows; work the service starts on
@@ -317,8 +330,12 @@ export class Quotas {
         ? (this.login ?? '')
         : (this.scopedLogins.get(scope) ?? this.terminalLogin(scope));
     this.observed.observeWindows(login, windows, now);
+    this.report('terminal', windows, now);
     this.tell(now, login);
     return this.of(login, now);
+  }
+  private report(source: QuotaReading['source'], windows: Windows, now: number) {
+    if (windows.length) this.reported({ source, windows, measuredAt: new Date(now).toISOString() });
   }
   // The quota of the login last heard, as the service holds it, and why its last read failed if it did.
   current(now = Date.now(), scope?: string): AccountQuota {
@@ -365,7 +382,7 @@ export class Quotas {
     this.timers.set(login, timer);
     timer.unref?.();
   }
-  // Reads anew through `query` when asked or due; a read under way is waited for instead.
+  // Reads anew through `query` when asked or due; a read under way is waited for instead, and its outcome is the answer.
   async through(
     login: string,
     query: Query,
@@ -373,28 +390,53 @@ export class Quotas {
   ): Promise<QuotaAnswer> {
     this.heard(login);
     const held = this.reads.get(login);
-    if (held?.pending) await held.pending;
-    else if (asked || (this.wanted() && (!held || now - held.at >= this.interval))) {
-      const measuredAt = new Date(now).toISOString();
-      const entry: Read = { at: now, rateLimits: held?.rateLimits ?? null };
-      this.reads.set(login, entry);
-      const pending = optionalStatus(
-        () =>
-          query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
-        timeoutMs,
-      );
-      entry.pending = pending;
-      const { value, error } = await pending;
-      if (this.reads.get(login) !== entry) return { rateLimits: null };
-      entry.pending = undefined;
-      // A failed read keeps the last reading, which says how old it is.
-      if (value) entry.rateLimits = planQuota(value, measuredAt);
-      entry.error = error;
-      this.tell(now, login);
-      return { rateLimits: this.of(login, now), error, ...(value ? { usage: value } : {}) };
+    if (held?.pending) {
+      const { error } = await held.pending;
+      // Cleared meanwhile (the account was signed out or replaced): nothing of it is answered.
+      if (this.reads.get(login) !== held) return { rateLimits: null };
+      return { rateLimits: this.of(login, now), error };
     }
-    this.tell(now, login);
-    return { rateLimits: this.of(login, now) };
+    if (!asked && (!this.wanted() || (held && now - held.at < this.interval))) {
+      this.tell(now, login);
+      return { rateLimits: this.of(login, now) };
+    }
+    const entry: Read = { at: now, rateLimits: held?.rateLimits ?? null };
+    this.reads.set(login, entry);
+    entry.pending = this.read(login, query, entry, timeoutMs);
+    return entry.pending;
+  }
+  private async read(
+    login: string,
+    query: Query,
+    entry: Read,
+    timeoutMs: number,
+  ): Promise<QuotaAnswer> {
+    const { value, error } = await optionalStatus(
+      () =>
+        query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+      timeoutMs,
+    );
+    entry.pending = undefined;
+    // Cleared meanwhile (the account was signed out or replaced): nothing of it is kept or answered.
+    if (this.reads.get(login) !== entry) return { rateLimits: null };
+    const measuredAt = new Date(entry.at).toISOString();
+    const read = value && planQuota(value, measuredAt);
+    // A failed read keeps the last reading, which says how old it is.
+    if (read) entry.rateLimits = read;
+    entry.error = error;
+    const none = read && !read.available ? phrase('service:status.quotaNotApplicable') : error;
+    this.reported({
+      source: 'query',
+      windows: read?.windows ?? [],
+      measuredAt,
+      ...(none ? { error: none.key } : {}),
+    });
+    this.tell(entry.at, login);
+    return {
+      rateLimits: this.of(login, entry.at),
+      error: none,
+      ...(value ? { usage: value } : {}),
+    };
   }
   // The windows the replies carried since the last read replace those of the read, which keeps the rest. Where the
   // CLI says the plan quota does not apply, as with a login by CLAUDE_CODE_OAUTH_TOKEN, the replies are all there is.

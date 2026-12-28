@@ -21,7 +21,7 @@ import type {
 import { goalCommand, setsGoal, NativeGoal, probeGoal } from './native-goal.ts';
 import { DomainError, said } from './errors.ts';
 import { deviceTerms } from './device-terms.ts';
-import { phrase } from '@cc-desk-tunnel/i18n';
+import { phrase, type Phrase } from '@cc-desk-tunnel/i18n';
 import { sessionPrompt, withHelpRead } from './session-prompt.ts';
 import { withMemory } from './shared-memory.ts';
 import type { SessionMcpPrompt } from './session-prompt.ts';
@@ -226,8 +226,8 @@ export type ClaudeRun = {
   // Filled in while the CLI is running, so the service can ask it for fresh account quota mid-run and end
   // one of its background tasks.
   controls: {
-    // `asked`: the user asked on the account page, which reads the quota anew.
-    refresh?: (asked?: boolean) => Promise<void>;
+    // `asked`: the user asked on the account page, which reads the quota anew. Gives why that brought none, if so.
+    refresh?: (asked?: boolean) => Promise<Phrase | undefined>;
     stopTask?: (taskId: string) => Promise<void>;
     quotaPolicyChanged?: () => void;
     backgroundTask?: (toolId: string) => Promise<boolean>;
@@ -284,15 +284,67 @@ export function approvedPlan(
 }
 // How long the CLI has to answer a stop before it is ended.
 const INTERRUPT_MS = 5000;
+// How long a CLI about to be ended has to say that it dropped its work; a service shutting down waits for it.
+const DROP_MS = 1500;
+// A CLI whose interrupt can drop the messages it holds as well.
+const CANCEL_QUEUED_CAPABILITY = 'interrupt_cancel_queued_v1';
+// What the SDK's requests take beyond its typings: `cancel_async_message` drops one message the CLI holds, an
+// interrupt with `cancelQueued` all of them.
+type Stoppable = {
+  interrupt(options?: { cancelQueued: boolean }): Promise<unknown>;
+  cancelAsyncMessage?(uuid: string): Promise<boolean>;
+};
+async function answered(request: Promise<unknown>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      request,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('control request unanswered')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+// Has the CLI drop all it would still do: the turn under way, the background agents and the messages it holds. A CLI
+// ended without this goes on for the two seconds the SDK leaves it to exit, retrying, running tools and taking
+// messages up. An older CLI starts on a message it holds as soon as the turn stops, so there each is dropped first.
+// Settles once the CLI answered, or did not in time.
+export async function dropWork(
+  cli: Stoppable,
+  capabilities: string[],
+  untaken: string[],
+  ms = DROP_MS,
+) {
+  const one = capabilities.includes(CANCEL_QUEUED_CAPABILITY) ? [] : untaken;
+  const requests = [
+    ...one.map((id) => cli.cancelAsyncMessage?.(id)),
+    cli.interrupt({ cancelQueued: true }),
+  ];
+  await answered(Promise.allSettled(requests), ms).catch(() => {});
+}
 // How long a CLI whose input has ended is given to exit by itself.
 const EXIT_MS = 5000;
 const loginExpiry = loginExpiryWarnings();
 // Login includes the isolated account configuration; no readings cross personal pool accounts.
 export const quotas = new Quotas();
-const quotaOf =
-  (login: string, asked = false) =>
-  (query: Query) =>
-    quotas.through(login, query, { asked });
+const quotaOf = (login: string) => (query: Query) => quotas.through(login, query);
+// A session's figures as the user asks to see them, and why no quota came with them: `asked` reads it anew.
+async function readMetrics(
+  query: Query,
+  login: string,
+  asked: boolean,
+  previous: NativeMetrics['usage'] = null,
+) {
+  const quota = quotas.through(login, query, { asked });
+  const metrics = await nativeMetrics(query, undefined, {
+    quota: () => quota,
+    previous,
+    includeQuota: true,
+  });
+  return { metrics, unread: (await quota).error };
+}
 // The PATH of a session's CLI, with its own `ssh`, `scp` and `sftp` first (see `sessionSsh`).
 export function sshPath(
   ssh: SshConnection | undefined,
@@ -414,9 +466,6 @@ export async function runClaude(
     return 'failed';
   }
   const abortController = new AbortController();
-  const stop = () => abortController.abort();
-  run.signal.addEventListener('abort', stop, { once: true });
-  if (run.signal.aborted) stop();
   let stderr = '',
     failure: Error | undefined;
   let session: Query | undefined;
@@ -474,6 +523,15 @@ export async function runClaude(
   // The calls the service has the CLI ask about: removals on the user's computers (see removal-check.ts).
   const guarded = new Set<string>();
   const untimed = countdownOff({ ...process.env, ...options.environment });
+  // Aborting the SDK closes the CLI's input, so the CLI is told before. A run already settled has no work left.
+  let ending: Promise<void> | undefined;
+  const stop = () => {
+    run.input.seal();
+    if (!session || settled) return abortController.abort();
+    ending = dropWork(session, capabilities, run.input.untaken).then(() => abortController.abort());
+  };
+  run.signal.addEventListener('abort', stop, { once: true });
+  if (run.signal.aborted) stop();
   // query() starts the CLI before it returns: the one new child is it.
   const started = children();
   try {
@@ -686,20 +744,9 @@ export async function runClaude(
       if (stopping) return;
       stopping = true;
       mapper.stopping = true;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          running.interrupt(),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('interrupt unanswered')), INTERRUPT_MS);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
+      await answered(running.interrupt(), INTERRUPT_MS);
     };
-    // The SDK's own request to drop a queued message (`cancel_async_message`), which its typings leave out.
-    const queue = running as unknown as { cancelAsyncMessage?: (uuid: string) => Promise<boolean> };
+    const queue: Stoppable = running;
     if (typeof queue.cancelAsyncMessage === 'function')
       run.input.recall = (id) => queue.cancelAsyncMessage!(id);
     let mcpKey = JSON.stringify(run.mcpServers ?? {});
@@ -725,13 +772,11 @@ export async function runClaude(
       return update;
     };
     run.onMcpReady?.();
-    run.controls.refresh = async (asked) => {
-      const payload = await nativeMetrics(running, undefined, {
-        quota: quotaOf(login, asked),
-        previous: metrics?.usage,
-      });
+    run.controls.refresh = async (asked = false) => {
+      const { metrics: payload, unread } = await readMetrics(running, login, asked, metrics?.usage);
       if (payload.type === 'native.metrics') metrics = payload;
       if (!run.signal.aborted) run.emit(payload);
+      return unread;
     };
     // Background Bash tasks and subagents live in the CLI process, and the completion of one starts a turn of
     // its own. Closing the CLI with the turn that started them would kill them, so the run stays open until
@@ -932,7 +977,11 @@ export async function runClaude(
           const expiry = loginExpiry(message.credential_expires_at, Date.now(), login);
           if (expiry) run.emit({ type: 'native.notice', text: expiry });
         }
-        if (run.signal.aborted) break;
+        if (run.signal.aborted) {
+          // Leaving the loop closes the CLI, which has to be told first.
+          await ending;
+          break;
+        }
         if (done) {
           // Probe the native goal before closing input; the probe needs its own CLI turn.
           if (!message.is_error && goals.value?.status === 'active') {
@@ -975,6 +1024,7 @@ export async function runClaude(
     run.controls.backgroundTask = undefined;
     run.controls.interrupt = undefined;
     run.controls.setMcpServers = undefined;
+    await ending;
     run.input.close();
     session?.close();
     run.signal.removeEventListener('abort', stop);
@@ -1080,19 +1130,14 @@ export async function readNativeStatus(
       initialized.account,
       settingsPath(options.environment?.CLAUDE_CONFIG_DIR),
     );
-    return [
-      nativeCapabilities(
-        initialized.models,
-        initialized.account,
-        initialized.commands,
-        options.model,
-      ),
-      await nativeMetrics(process, undefined, {
-        quota: quotaOf(login, asked),
-        previous,
-        includeQuota: true,
-      }),
-    ];
+    const { metrics, unread } = await readMetrics(process, login, asked, previous);
+    const capabilities = nativeCapabilities(
+      initialized.models,
+      initialized.account,
+      initialized.commands,
+      options.model,
+    );
+    return { events: [capabilities, metrics], unread };
   } finally {
     clearTimeout(timer);
     release();
