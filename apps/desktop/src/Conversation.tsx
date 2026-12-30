@@ -819,14 +819,6 @@ function NoticeLine({ item }: { item: Notice }) {
 const spent = (t: T, turn: Turn) =>
   duration(t, turn.startedAt, Date.parse(turn.endedAt!) - turn.pausedMs);
 
-// A question put in while the run goes on closes the turn before it, but the run has not finished: that turn and the
-// ones joined to it stay as they were until it has.
-function heldOpen(turns: Turn[], index: number) {
-  let last = index;
-  while (turns[last + 1]?.joined) last++;
-  return last > index && !turns[last].endedAt;
-}
-
 // Claude's plan in its place in the turn. One whose input carries no plan is shown as any other call.
 function PlanStep({ tool, live, folded }: { tool: Tool; live: Live; folded?: boolean }) {
   const found = planOf(tool.input);
@@ -874,13 +866,11 @@ function TurnView({
   native,
   live,
   latest,
-  held,
 }: {
   turn: Turn;
   native: boolean;
   live: Live;
   latest: boolean;
-  held: boolean;
 }) {
   const t = useT();
   const active = !turn.endedAt;
@@ -933,7 +923,7 @@ function TurnView({
           />
         )
       )}
-      {active || held || expanded || !folds
+      {turn.open || expanded || !folds
         ? steps()
         : turn.steps.length > 0 && (
             <>
@@ -1732,7 +1722,6 @@ export default function Conversation({
                   native={native}
                   live={live}
                   latest={index === turns.length - 1}
-                  held={heldOpen(turns, index)}
                 />
               ))}
             </LinkPlace.Provider>
