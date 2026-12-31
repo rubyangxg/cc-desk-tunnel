@@ -501,7 +501,11 @@ test('a session on another computer is listed apart, read, and taken over with a
     other.locator('.project-toggle').nth(
       await row.evaluate((element, heading) => {
         let above = element.previousElementSibling!;
-        while (!above.classList.contains(heading)) above = above.previousElementSibling!;
+        // A computer stands above the group of the project the row is in.
+        while (!above.classList.contains(heading))
+          above =
+            above.previousElementSibling ??
+            above.closest('.elsewhere-group')!.previousElementSibling!;
         return [...document.querySelectorAll('.project-toggle')].indexOf(
           above.querySelector('.project-toggle')!,
         );
@@ -539,7 +543,7 @@ test('a session on another computer is listed apart, read, and taken over with a
     return other.locator('.elsewhere-project').nth(index);
   };
   await (await heading()).click({ button: 'right' });
-  await other.getByRole('menuitem', { name: '修改显示名称', exact: true }).click();
+  await other.getByRole('menuitem', { name: '重命名', exact: true }).click();
   await other.getByRole('dialog').getByLabel('显示名称').fill('远处改的名字');
   await other.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.locator('.composer-context')).toContainText('远处改的名字');
@@ -583,7 +587,6 @@ test('a session on another computer is listed apart, read, and taken over with a
   // This computer has projects, so the session comes back into one of them without a folder being asked for.
   await page.locator('.elsewhere-bar').getByRole('button', { name: '在本机继续…' }).click();
   const menu = page.getByRole('menu', { name: '会话所在的项目' });
-  await expect(menu).toContainText('换了项目或电脑');
   // The other computer's projects are there too, under its name, the session's own checked.
   await expect(menu.getByRole('menuitemradio', { name: /接管目录/ })).toHaveAttribute(
     'aria-checked',

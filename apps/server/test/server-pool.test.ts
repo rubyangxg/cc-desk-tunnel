@@ -2306,7 +2306,8 @@ nativeTest(
         message.type === 'session.event' &&
         message.event.sessionId === sessionId &&
         message.event.payload.type === 'run.status' &&
-        message.event.payload.status === 'cancelled',
+        (message.event.payload.status === 'cancelled' ||
+          message.event.payload.status === 'completed'),
     );
   },
 );

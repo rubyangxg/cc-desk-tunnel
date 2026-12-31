@@ -445,6 +445,12 @@ const shapes: ArticleShape[] = [
       },
       {
         kind: 'list',
+        key: 'list4',
+        since: '0.3.34',
+        news: true,
+      },
+      {
+        kind: 'list',
         key: 'list1',
         since: '0.4.65',
         news: true,

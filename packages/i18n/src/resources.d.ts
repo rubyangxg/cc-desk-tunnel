@@ -973,6 +973,7 @@ export type Resources = {
       system: '跟随系统';
     };
     cancel: '取消';
+    menuBack: '返回 · {{name}}';
     retry: '重试';
     device: {
       browser: '浏览器';
@@ -1532,6 +1533,16 @@ export type Resources = {
       next: '下一个（Enter）';
       close: '关闭查找（Esc）';
     };
+    diff: {
+      show: '看更改';
+      whole: '看全文';
+      label: '与上次提交比较';
+      gone: '文件已删除';
+      previous: '上一处更改';
+      next: '下一处更改';
+      unchanged: '$ 行未更改';
+      more: '还有 $ 行';
+    };
     goto: {
       open: '跳到行';
       go: '跳转';
@@ -1915,15 +1926,15 @@ export type Resources = {
         words: '项目 文件夹 分叉 编辑重发 置顶 重命名 导出 移除 普通会话 最近 以前 历史 记录 查询 sql';
         blocks: {
           list1: readonly [
-            '**项目**：左栏“项目”旁点 + 添加，可以改名。在 `ccdt` 里开会话，也会把那个文件夹登记为项目。按住项目那一行拖到别的项目前后，或在项目的右键菜单（或 ⋯）里选“上移”“下移”，可以调整顺序；置顶的项目在别的电脑上也排在这台电脑的项目前面。',
+            '**项目**：左栏“项目”旁点 + 添加，可以改名。在 `ccdt` 里开会话，也会把那个文件夹登记为项目。按住项目那一行拖到别的项目前后，就能换顺序；置顶的项目在别的电脑上也排在这台电脑的项目前面。',
             '**普通会话**：点“新建会话”得到，不属于项目，列在“最近”。工作目录默认在“文档\\CC Desk Tunnel”下，可在[常规](settings:general)里更换。',
           ];
           list2: readonly [
-            '**各端同一份项目**：项目由服务端登记，每台电脑、浏览器和 `ccdt` 看到的一样，离线电脑的项目也在；改名和顺序各端一致。',
+            '**各端同一份项目**：项目由服务端登记，每台电脑、浏览器和 `ccdt` 看到的一样，离线电脑的项目也在；改名、顺序和会话的置顶各端一致。',
             '**移除项目**：只是不再列为项目。文件夹、会话和项目记忆都不动，其中的会话变成普通会话；再添加同一个文件夹，就都回来了。',
           ];
           list3: readonly [
-            '**移到别处**：点输入框上方的项目标签，把会话移到另一个项目或另一台在线电脑。聊过的会话移走后，仍沿用原项目的记忆。',
+            '**移到别处**：点输入框上方的项目标签，把会话移到另一个项目或另一台在线电脑，下一条消息会告诉 Claude 换了地方。聊过的会话移走后，仍沿用原项目的记忆。',
             '**编辑重发**：鼠标移到自己的消息上点“编辑重发”，从那条消息之前分叉出新会话。原会话保留，已经做过的文件改动不会撤回。',
             '**问以前的事**：Claude 能查服务端保存的会话和用量，所有项目的都在内，比如问它“上次登录报错是怎么修的”。只能查，不能改；网页登录的信息查不到。',
           ];
@@ -2020,7 +2031,7 @@ export type Resources = {
       files: {
         title: '文件面板';
         lead: '本机、服务端和每台在线电脑的文件，在一个面板里浏览、多标签查看、互相复制。';
-        words: '文件 浏览 上传 下载 复制 粘贴 标签页 代码高亮 查找 SFTP';
+        words: '文件 浏览 上传 下载 复制 粘贴 标签页 代码高亮 查找 SFTP 差异 对比 更改 diff git';
         blocks: {
           steps1: readonly [
             {
@@ -2036,6 +2047,10 @@ export type Resources = {
               title: '查看、查找与传输';
               text: '单击选中，双击打开，Ctrl、Shift 多选；面板宽时可打开“预览窗格”，选中即预览。支持语法高亮、代码折叠、文件内查找（[[find]]）和“打开 ▾”交给外部编辑器。Ctrl+C 复制的文件能粘到微信等其他程序，其他程序复制的文件在面板里 Ctrl+V 粘进来。拖到文件夹上和资源管理器一样：同一个盘内是移动，跨盘是复制，按住 Ctrl 复制；Ctrl+X 剪切后粘贴在同盘内移动。跨盘或跨电脑时只复制，保留原件。';
             },
+          ];
+          list4: readonly [
+            '**看 Claude 改了什么**：本机项目用 Git 时，“已更改的文件”列在文件树上方。点开就是与上次提交的差异，未更改的长段收起，F7 到下一处；表头的按钮切换全文。Claude 做完后自动更新。',
+            '**把看到的交给 Claude**：在文件或回复里划选一段，点旁边的“加到聊天”，文件和行号（或引用的原文）就进了消息框，接着写要求。',
           ];
           list1: readonly [
             '给 Claude 文件不用经过面板：拖进输入框即可。',
@@ -2065,6 +2080,7 @@ export type Resources = {
           list1: '回复里的文件路径点一下，就在文件面板的多标签查看器里打开';
           list2: '一键打开服务端会话的工作目录和记录';
           list3: '文件面板可以输入路径前往，Windows 上能进其他盘';
+          list4: '在文件面板里点开改过的文件，直接看与上次提交的差异；划选一段可以加到聊天';
         };
       };
       schedules: {
@@ -2117,7 +2133,7 @@ export type Resources = {
           ];
           list2: readonly [
             '**在那台电脑上开会话**：它在线时，悬停它的项目点 +，会话就在那台电脑上执行。',
-            '**把会话移过去**：点输入框上方的项目标签，“移到项目…”按电脑列出。运行中的会话不能移到另一台电脑。',
+            '**把会话移过去**：点输入框上方的项目标签，其中按电脑列出项目。运行中的会话不能移到另一台电脑。',
           ];
           'no-project': '那台电脑上还没有项目';
           p1: '这里只能在别的电脑已有的项目里开会话。它还没有项目时，两种办法：';
@@ -2992,7 +3008,7 @@ export type Resources = {
           project: '让 Claude 读你项目里的说明';
           p0: '两种办法。一是同步到服务端：Claude Code 读服务端那一份，下一条消息起生效。';
           list0: readonly [
-            '在会话的右键菜单（或 ⋯）、侧栏的项目菜单、输入框的 `/`，或[全局说明](settings:instructions)里，选“同步项目说明与技能”。',
+            '在侧栏的项目菜单或会话菜单、输入框的 `/`，或[全局说明](settings:instructions)里，选“同步说明与技能”。',
             '同步 `CLAUDE.md`、`CLAUDE.local.md` 和 `.claude/` 下的 rules、skills、commands、agents。项目设置和 MCP 不同步，它们会在服务器上运行。',
             '先对比两边：新文件直接复制；内容不同的可以覆盖，或复制一段提示词让 Claude 对比后合并。也能从服务端同步回电脑。',
           ];
@@ -3018,7 +3034,7 @@ export type Resources = {
           list3: readonly [
             '**自动认出**：Git 仓库的 `origin` 地址相同的项目（不论在哪台电脑、是不是工作树），自动共用一份。没有远端地址的不会自动共用。',
             '**手动关联**：在侧栏的项目菜单里选“记忆…”，把它关联到另一个项目的记忆，离线电脑上的项目也能选；在那里也能取消关联，取消后它用一份自己的记忆（此刻共用记忆的副本），以后不再按地址自动共用。',
-            '**单个会话**：会话菜单里“使用其他项目的记忆…”，让这个会话（比如一个普通会话）用某个项目的记忆。',
+            '**单个会话**：会话菜单里“用其他项目的记忆…”，让这个会话（比如一个普通会话）用某个项目的记忆。',
             '**自动共用时会告诉你**：这台电脑的项目因为地址相同开始和别的项目共用记忆时，通知（铃铛）里说一次，点它打开那个项目的“记忆…”，不想共用就在那里取消。',
             '**在终端里**：`ccdt memory` 看当前文件夹所在项目的记忆和与谁共用；`ccdt memory link <项目>` 关联、`ccdt memory unlink` 取消，`ccdt memory use <项目> --session <会话>` 给一个会话选。ccdt 打开共用记忆的会话时，开头多一行说明。',
             '加入共用时，原来的记忆会并进去：文件按名合并，同名的保留较新的，另一份改名留着；原来那份不删。从下一次运行起生效。',
@@ -3248,7 +3264,7 @@ export type Resources = {
           terminal: '用 ccdt 时';
           p2: '终端里 Claude 回答完、或终端在等你确认时，同样会通知和推送；ccdt 窗口在前台时不提醒。后台还在跑命令不影响：Claude 说完就通知，命令跑完后 Claude 接着说完，再通知一次。';
           list3: readonly [
-            '**不想被某台电脑打扰**：在侧栏“其他设备”里右键它的名字，或在它的会话菜单里，或在[设置 → 通知](settings:notifications)关掉它的开关。这里不弹提醒，也不计入未读，通知列表里仍有记录。',
+            '**不想被某台电脑打扰**：在侧栏“其他设备”里右键它的名字，或在[设置 → 通知](settings:notifications)关掉它的开关。这里不弹提醒，也不计入未读，通知列表里仍有记录。',
             '**和会话免打扰不同**：这项只保存在当前客户端（桌面端各窗口共用，浏览器独立），只影响这里的提醒；别的客户端照常，服务端的手机推送插件也不受影响。点侧栏电脑名旁划掉的铃铛即可恢复。',
           ];
         };
@@ -3588,8 +3604,6 @@ export type Resources = {
     quietThisDevice: '这里不提醒';
     unquietThisDevice: '恢复这里提醒';
     deviceQuiet: '这里不提醒“{{name}}”的会话，点击恢复';
-    quietDevice: '这里不提醒“{{name}}”的会话';
-    unquietDevice: '恢复提醒“{{name}}”的会话';
     identity: {
       button: '服务端：{{name}}';
     };
@@ -4108,7 +4122,17 @@ export type Resources = {
       endHint: '只结束这一条，这一轮不停止，Claude 会接着处理';
       end: '终止';
       hasPictures: '含图片';
+      copyCommand: '复制命令';
+      copyContent: '复制内容';
       copyInput: '复制工具输入';
+      more_other: '展开其余 {{count}} 行';
+      timeout: {
+        minutes: '超时 {{count}} 分钟';
+        seconds: '超时 {{count}} 秒';
+        milliseconds: '超时 {{count}} 毫秒';
+      };
+      inBackground: '在后台运行';
+      replaceAll: '全部替换';
       copyOutput: '复制工具输出';
       thinking: '思考';
     };
@@ -4130,7 +4154,8 @@ export type Resources = {
       thinking: '正在思考';
       thought: '思考';
       did: '{{what, commas}}';
-      didFailed_other: '{{what, commas}}，{{count}} 项未成功';
+      failed_other: '{{count}} 项未成功';
+      total_other: '共 {{count}} 步';
     };
     note: {
       planMode: 'Claude 进入了计划模式：先调研并写出计划，经你批准后才动手';
@@ -4332,12 +4357,16 @@ export type Resources = {
       alreadyForwarded: '已找到续接会话，请点击“前往当前会话”，不要恢复原队列。';
     };
     composer: {
+      ask: '加到聊天';
+      line: ' 第 {{from}} 行';
+      lines: ' 第 {{from}}–{{to}} 行';
+      fileOnServer: '（在服务端上）';
       fileOn: '（在电脑“{{name}}”上）';
       message: '消息';
       remove: '移除';
       compact: '压缩上下文';
-      refresh: '刷新状态';
-      refreshDetail: '上下文与订阅额度';
+      refresh: '刷新';
+      refreshDetail: '重读对话、上下文与额度';
       commands: '会话命令';
       project: '会话所在的项目';
       plain: '普通会话';
@@ -4355,7 +4384,7 @@ export type Resources = {
       send: '发送消息';
       contextUsed: '已使用 {{percent}}%';
       tooLong: '消息超过 {{limit}} 字，删减后再发送';
-      sync: '同步项目说明与技能';
+      sync: '同步说明与技能';
       syncDetail: '让服务器上的 Claude Code 读到项目的 CLAUDE.md、skills';
       queue: '排队发送';
       queueHint: '排队发送（Enter）';
@@ -4380,14 +4409,10 @@ export type Resources = {
       add: '添加';
       renameHint: '只改名字，不改动文件夹 <code>{{path}}</code>；留空恢复文件夹名。';
       pathHere: '这台电脑上的项目目录';
-      rename: '修改显示名称';
-      moveUp: '上移';
-      moveDown: '下移';
       changeFolder: '更改文件夹…';
       openFolder: '打开文件夹';
       remove: '移除项目';
       otherFolder: '其他文件夹…';
-      moveHint: '下一条消息会告诉 Claude 换了项目或电脑；聊过的会话仍沿用原项目的记忆，新项目与别的项目共用记忆时改用共用的';
       changeFolderTitle: '更改项目文件夹';
       change: '更改';
       quotaResume: '额度重置后自动继续';
@@ -4556,12 +4581,10 @@ export type Resources = {
       rename: '重命名';
       fork: '分叉';
       export: '导出 Markdown';
-      resync: '重新同步';
-      move: '移到项目…';
+      move: '移到项目';
       ccdt: '用 ccdt 打开';
-      refresh: '刷新状态';
       delete: '删除';
-      sync: '同步项目说明与技能…';
+      sync: '同步说明与技能…';
     };
     closeError: '关闭错误提示';
     sync: {
@@ -4614,7 +4637,7 @@ export type Resources = {
         try: '新会话里试试';
       };
       session: {
-        menu: '使用其他项目的记忆…';
+        menu: '用其他项目的记忆…';
         title: '这个会话用哪份记忆';
         label: '记忆';
         own: '所在项目自己的记忆（默认）';
@@ -5214,6 +5237,7 @@ export type Resources = {
         newSession: '新建会话';
         settings: '打开设置';
         find: '查找对话内容';
+        refresh: '刷新对话';
         queueSend: '运行中的另一种发送';
         cycleMode: '切换审批模式';
         toggleFiles: '打开或关闭文件面板';
@@ -6242,6 +6266,7 @@ export type Messages = {
   'common:language.detail': Record<string, never>;
   'common:language.system': Record<string, never>;
   'common:cancel': Record<string, never>;
+  'common:menuBack': { name: Value };
   'common:retry': Record<string, never>;
   'common:device.browser': Record<string, never>;
   'common:device.server': Record<string, never>;
@@ -6673,6 +6698,14 @@ export type Messages = {
   'files:find.previous': Record<string, never>;
   'files:find.next': Record<string, never>;
   'files:find.close': Record<string, never>;
+  'files:diff.show': Record<string, never>;
+  'files:diff.whole': Record<string, never>;
+  'files:diff.label': Record<string, never>;
+  'files:diff.gone': Record<string, never>;
+  'files:diff.previous': Record<string, never>;
+  'files:diff.next': Record<string, never>;
+  'files:diff.unchanged': Record<string, never>;
+  'files:diff.more': Record<string, never>;
   'files:goto.open': Record<string, never>;
   'files:goto.go': Record<string, never>;
   'files:place.label': Record<string, never>;
@@ -7002,6 +7035,8 @@ export type Messages = {
   'help:articles.files.blocks.steps1.1.text': Record<string, never>;
   'help:articles.files.blocks.steps1.2.title': Record<string, never>;
   'help:articles.files.blocks.steps1.2.text': Record<string, never>;
+  'help:articles.files.blocks.list4.0': Record<string, never>;
+  'help:articles.files.blocks.list4.1': Record<string, never>;
   'help:articles.files.blocks.list1.0': Record<string, never>;
   'help:articles.files.blocks.list1.1': Record<string, never>;
   'help:articles.files.blocks.list1.2': Record<string, never>;
@@ -7016,6 +7051,7 @@ export type Messages = {
   'help:articles.files.news.list1': Record<string, never>;
   'help:articles.files.news.list2': Record<string, never>;
   'help:articles.files.news.list3': Record<string, never>;
+  'help:articles.files.news.list4': Record<string, never>;
   'help:articles.schedules.title': Record<string, never>;
   'help:articles.schedules.lead': Record<string, never>;
   'help:articles.schedules.words': Record<string, never>;
@@ -7947,8 +7983,6 @@ export type Messages = {
   'nav:quietThisDevice': Record<string, never>;
   'nav:unquietThisDevice': Record<string, never>;
   'nav:deviceQuiet': { name: Value };
-  'nav:quietDevice': { name: Value };
-  'nav:unquietDevice': { name: Value };
   'nav:identity.button': { name: Value };
   'nav:currentSource': { name: Value };
   'nav:catalogAll': Record<string, never>;
@@ -8352,7 +8386,15 @@ export type Messages = {
   'session:tool.endHint': Record<string, never>;
   'session:tool.end': Record<string, never>;
   'session:tool.hasPictures': Record<string, never>;
+  'session:tool.copyCommand': Record<string, never>;
+  'session:tool.copyContent': Record<string, never>;
   'session:tool.copyInput': Record<string, never>;
+  'session:tool.more': { count: number };
+  'session:tool.timeout.minutes': { count: Value };
+  'session:tool.timeout.seconds': { count: Value };
+  'session:tool.timeout.milliseconds': { count: Value };
+  'session:tool.inBackground': Record<string, never>;
+  'session:tool.replaceAll': Record<string, never>;
   'session:tool.copyOutput': Record<string, never>;
   'session:tool.thinking': Record<string, never>;
   'session:toolState.requested': Record<string, never>;
@@ -8370,7 +8412,8 @@ export type Messages = {
   'session:work.thinking': Record<string, never>;
   'session:work.thought': Record<string, never>;
   'session:work.did': { what: ListValue };
-  'session:work.didFailed': { count: number; what: ListValue };
+  'session:work.failed': { count: number };
+  'session:work.total': { count: number };
   'session:note.planMode': Record<string, never>;
   'session:note.modeChanged': { mode: ListValue };
   'session:note.continued': Record<string, never>;
@@ -8522,6 +8565,10 @@ export type Messages = {
   'session:tasks.progress': { done: Value; count: Value };
   'session:queue.recoverConfirm': Record<string, never>;
   'session:queue.alreadyForwarded': Record<string, never>;
+  'session:composer.ask': Record<string, never>;
+  'session:composer.line': { from: Value };
+  'session:composer.lines': { from: Value; to: Value };
+  'session:composer.fileOnServer': Record<string, never>;
   'session:composer.fileOn': { name: Value };
   'session:composer.message': Record<string, never>;
   'session:composer.remove': Record<string, never>;
@@ -8564,14 +8611,10 @@ export type Messages = {
   'session:project.add': Record<string, never>;
   'session:project.renameHint': { path: Value };
   'session:project.pathHere': Record<string, never>;
-  'session:project.rename': Record<string, never>;
-  'session:project.moveUp': Record<string, never>;
-  'session:project.moveDown': Record<string, never>;
   'session:project.changeFolder': Record<string, never>;
   'session:project.openFolder': Record<string, never>;
   'session:project.remove': Record<string, never>;
   'session:project.otherFolder': Record<string, never>;
-  'session:project.moveHint': Record<string, never>;
   'session:project.changeFolderTitle': Record<string, never>;
   'session:project.change': Record<string, never>;
   'session:project.quotaResume': Record<string, never>;
@@ -8696,10 +8739,8 @@ export type Messages = {
   'session:action.rename': Record<string, never>;
   'session:action.fork': Record<string, never>;
   'session:action.export': Record<string, never>;
-  'session:action.resync': Record<string, never>;
   'session:action.move': Record<string, never>;
   'session:action.ccdt': Record<string, never>;
-  'session:action.refresh': Record<string, never>;
   'session:action.delete': Record<string, never>;
   'session:action.sync': Record<string, never>;
   'session:closeError': Record<string, never>;
@@ -9145,6 +9186,7 @@ export type Messages = {
   'settings:shortcut.action.newSession': Record<string, never>;
   'settings:shortcut.action.settings': Record<string, never>;
   'settings:shortcut.action.find': Record<string, never>;
+  'settings:shortcut.action.refresh': Record<string, never>;
   'settings:shortcut.action.queueSend': Record<string, never>;
   'settings:shortcut.action.cycleMode': Record<string, never>;
   'settings:shortcut.action.toggleFiles': Record<string, never>;
