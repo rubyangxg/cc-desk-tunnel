@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const areas = {
   app: { desktop: 'client schedules', server: 'server', ui: 'app', build: true },
-  layout: { ui: 'layout mobile-tap session-bar', build: true },
+  layout: { ui: 'layout menu mobile-tap session-bar', build: true },
   replies: {
-    desktop: 'transcript message-time',
+    desktop: 'transcript message-time tool-input',
     server: 'usage',
     ui: 'reply-footer turn-stats live-status',
   },
@@ -38,6 +38,7 @@ const areas = {
   },
   performance: { desktop: 'conversation-search', ui: 'conversation-find transcript-view-long' },
   approvals: {
+    desktop: 'tool-input',
     server: 'approval-countdown plan-mode* question',
     ui: 'approval-reason plan-mode remote-operation switch-render',
   },
@@ -74,9 +75,10 @@ const areas = {
       'server config replace-file legacy native-roots native-controls throttle package-server',
   },
   files: {
-    desktop: 'file-* files clipboard-files layout disk-path git-branch',
+    desktop:
+      'file-* files clipboard-files layout disk-path git-branch git-changes line-diff ask-selection',
     server: 'files',
-    ui: 'file-panel file-clipboard path-links',
+    ui: 'file-panel file-diff ask-selection file-clipboard path-links',
     build: true,
   },
   connections: {

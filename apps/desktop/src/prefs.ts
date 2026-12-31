@@ -21,6 +21,7 @@ export type Theme = (typeof themes)[number];
 export type Prefs = {
   projectNames?: Record<string, string>;
   sendMode: 'direct' | 'queue';
+  // Pins from before the service kept them, until they are handed over to it.
   pinnedSessions: string[];
   // Projects are named by pathKey().
   pinnedProjects: string[];
