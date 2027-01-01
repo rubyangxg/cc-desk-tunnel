@@ -11,7 +11,7 @@ function Harness() {
       value={text}
       onChange={setText}
       windows
-      disabled={false}
+
       placeholder="message"
       aria-controls="commands"
       aria-expanded={true}

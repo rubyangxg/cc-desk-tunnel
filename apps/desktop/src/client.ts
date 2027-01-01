@@ -326,7 +326,9 @@ export class ProxyClient {
   private activity = new Map<string, number>();
   // How far this computer's clock is ahead of the service's, as near as the fastest event yet shows.
   private ahead = Infinity;
-  serviceNow = () => Date.now() - (Number.isFinite(this.ahead) ? this.ahead : 0);
+  // While the connection is gone the clock stands: what goes on there is not known here.
+  private stood?: number;
+  serviceNow = () => (this.stood ?? Date.now()) - (Number.isFinite(this.ahead) ? this.ahead : 0);
   activityAt = (sessionId: string) => this.activity.get(sessionId) ?? 0;
   pending = new Map<
     string,
@@ -514,7 +516,6 @@ export class ProxyClient {
           this.update({
             status: 'reconnecting',
             connectionId: null,
-            devices: [],
             plugins: [],
             error: t('connection:retrying'),
           });
@@ -737,6 +738,7 @@ export class ProxyClient {
         const selectedId = message.sessions.some((session) => session.id === this.state.selectedId)
           ? this.state.selectedId
           : null;
+        this.stood = undefined;
         this.update({
           status: 'connected',
           retry: null,
@@ -1061,6 +1063,8 @@ export class ProxyClient {
         });
         return;
       }
+      // The user's other computers stay as they were last known: it is this connection that ended, not theirs.
+      this.stood ??= Date.now();
       const delay = Math.min(1000 * 2 ** this.retryAttempt++, credentials.bridge ? 10000 : 5000);
       this.retryTimer = setTimeout(() => {
         this.retryTimer = undefined;
@@ -1069,7 +1073,6 @@ export class ProxyClient {
       this.update({
         status: 'reconnecting',
         connectionId: null,
-        devices: [],
         setupToken: null,
         retry: { attempt: this.state.retry?.attempt ?? 0, nextAt: Date.now() + delay },
       });

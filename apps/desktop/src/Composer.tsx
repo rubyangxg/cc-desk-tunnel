@@ -83,7 +83,8 @@ export default function Composer({
   refreshing,
   canRefreshModels,
   ownsRun,
-  inputDisabled,
+  notice,
+  sendingOff,
   controlsDisabled,
   slashOpen,
   setSlashOpen,
@@ -138,7 +139,10 @@ export default function Composer({
   refreshing: boolean;
   canRefreshModels: boolean;
   ownsRun: boolean;
-  inputDisabled: boolean;
+  // Stands in the place of what the session is on, above the box: that the connection is gone.
+  notice?: ReactNode;
+  // Why nothing can be sent now, if so; the box takes text all the same.
+  sendingOff: string | null;
   controlsDisabled: boolean;
   slashOpen: boolean;
   setSlashOpen: (open: boolean) => void;
@@ -295,7 +299,7 @@ export default function Composer({
         </>
       ),
       detail: command.description,
-      disabled: inputDisabled,
+      disabled: !!sendingOff,
       run: (mode?: SendMode) => send(`/${command.name}`, mode),
       fill: `/${command.name} `,
     })),
@@ -444,53 +448,55 @@ export default function Composer({
           </ol>
         </section>
       )}
-      <div className="composer-context">
-        <button
-          type="button"
-          className="chip quiet"
-          aria-label={t('session:composer.project')}
-          aria-haspopup="menu"
-          title={session.projectPath}
-          disabled={!chooseProject}
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            chooseProject!({ x: box.left, y: box.top - 6, above: true });
-          }}
-        >
-          <Folder />
-          <span>{projectName ?? t('session:composer.plain')}</span>
-        </button>
-        {branch && (
-          <span className="chip quiet" title={t('session:composer.branch')}>
-            <GitBranch />
-            <span>{branch}</span>
-          </span>
-        )}
-        {native &&
-          (terminalControl || (
-            <span className="chip surface-chip sdk" title={t('session:composer.surfaceSdk')}>
-              <AppWindow />
-              <span>SDK</span>
-            </span>
-          ))}
-        {runningBg && runningBg.length > 0 && onOpenBg && (
+      {notice || (
+        <div className="composer-context">
           <button
             type="button"
-            className="chip quiet bg-session-chip"
-            aria-label={t('session:composer.bgRunning', { count: runningBg.length })}
-            aria-haspopup={runningBg.length > 1 ? 'menu' : undefined}
-            title={runningBg.map((entry) => entry.service.name).join(', ')}
+            className="chip quiet"
+            aria-label={t('session:composer.project')}
+            aria-haspopup="menu"
+            title={session.projectPath}
+            disabled={!chooseProject}
             onClick={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
-              onOpenBg(runningBg, { x: box.left, y: box.top - 6, above: true });
+              chooseProject!({ x: box.left, y: box.top - 6, above: true });
             }}
           >
-            <span className="bg-status-dot running" aria-hidden="true" />
-            <SquareTerminal />
-            <span>{runningBg.length === 1 ? runningBg[0]!.service.name : runningBg.length}</span>
+            <Folder />
+            <span>{projectName ?? t('session:composer.plain')}</span>
           </button>
-        )}
-      </div>
+          {branch && (
+            <span className="chip quiet" title={t('session:composer.branch')}>
+              <GitBranch />
+              <span>{branch}</span>
+            </span>
+          )}
+          {native &&
+            (terminalControl || (
+              <span className="chip surface-chip sdk" title={t('session:composer.surfaceSdk')}>
+                <AppWindow />
+                <span>SDK</span>
+              </span>
+            ))}
+          {runningBg && runningBg.length > 0 && onOpenBg && (
+            <button
+              type="button"
+              className="chip quiet bg-session-chip"
+              aria-label={t('session:composer.bgRunning', { count: runningBg.length })}
+              aria-haspopup={runningBg.length > 1 ? 'menu' : undefined}
+              title={runningBg.map((entry) => entry.service.name).join(', ')}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                onOpenBg(runningBg, { x: box.left, y: box.top - 6, above: true });
+              }}
+            >
+              <span className="bg-status-dot running" aria-hidden="true" />
+              <SquareTerminal />
+              <span>{runningBg.length === 1 ? runningBg[0]!.service.name : runningBg.length}</span>
+            </button>
+          )}
+        </div>
+      )}
       <form
         className={`composer ${dropping ? 'dropping' : ''}`}
         onSubmit={(event) => {
@@ -498,15 +504,14 @@ export default function Composer({
           send();
         }}
         onDragOver={(event) => {
-          if (!window.desktop || inputDisabled || !event.dataTransfer.types.includes('Files'))
-            return;
+          if (!window.desktop || sendingOff || !event.dataTransfer.types.includes('Files')) return;
           event.preventDefault();
           setDropping(true);
         }}
         onDragLeave={() => setDropping(false)}
         onDrop={(event) => {
           setDropping(false);
-          if (!window.desktop || inputDisabled || !event.dataTransfer.files.length) return;
+          if (!window.desktop || sendingOff || !event.dataTransfer.files.length) return;
           event.preventDefault();
           void paste([...event.dataTransfer.files]);
         }}
@@ -529,7 +534,6 @@ export default function Composer({
                   : t('session:composer.toTerminal')
           }
           value={draft}
-          disabled={inputDisabled}
           onChange={(text) => {
             setDraft(text);
             setSlashOpen(native && slashDraft.test(text));
@@ -586,7 +590,7 @@ export default function Composer({
             <IconButton
               title={t('session:composer.addFiles')}
               className="attach-button"
-              disabled={inputDisabled}
+              disabled={!!sendingOff}
               onClick={() => void window.desktop!.chooseFiles().then(attach)}
             >
               <Plus />
@@ -616,6 +620,19 @@ export default function Composer({
             />
           )}
           <span className="toolbar-space" />
+          {/* Coming and going, it moves neither the model nor the button that sends. */}
+          {session.activeRun &&
+            session.activeRun.waiting !== 'background' &&
+            session.activeRun.surface !== 'terminal' && (
+              <IconButton
+                title={t('session:composer.stop')}
+                className="stop-button"
+                disabled={!connected || !ownsRun || busy}
+                onClick={stop}
+              >
+                <Square />
+              </IconButton>
+            )}
           {native && (
             <ComposerControls
               key={session.id}
@@ -634,18 +651,6 @@ export default function Composer({
               canRefreshModels={canRefreshModels}
             />
           )}
-          {session.activeRun &&
-            session.activeRun.waiting !== 'background' &&
-            session.activeRun.surface !== 'terminal' && (
-              <IconButton
-                title={t('session:composer.stop')}
-                className="stop-button"
-                disabled={!connected || !ownsRun || busy}
-                onClick={stop}
-              >
-                <Square />
-              </IconButton>
-            )}
           {resume && !draft.trim() ? (
             <IconButton
               title={t('session:composer.continue')}
@@ -662,14 +667,16 @@ export default function Composer({
                 aria-label={
                   sendMode === 'queue' ? t('session:composer.queue') : t('session:composer.send')
                 }
+                aria-description={sendingOff ?? undefined}
                 title={
-                  tooLong
+                  sendingOff ??
+                  (tooLong
                     ? t('session:composer.tooLong', { limit: messageLimit })
                     : sendMode === 'queue'
                       ? t('session:composer.queueHint')
-                      : t('session:composer.sendHint')
+                      : t('session:composer.sendHint'))
                 }
-                disabled={!draft.trim() || tooLong || inputDisabled}
+                disabled={!draft.trim() || tooLong || !!sendingOff}
               >
                 {sendMode === 'queue' ? <ListOrdered /> : <ArrowUp />}
               </button>

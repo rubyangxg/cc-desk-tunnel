@@ -200,6 +200,9 @@ const LOOK_MS = 4000;
 // A folder of a computer, the service's directory for it, and what to call it (see instructionsSync.ts).
 type SyncPlace = { device: Device; path: string; root: string; name: string };
 
+// The service is tried again a second after a connection ended; what that mends is not worth a word.
+const LOST_MS = 2000;
+
 export function App({
   profiles,
   browser,
@@ -948,17 +951,27 @@ export function App({
   // A native run accepts follow-up messages from wherever it can be worked on. A terminal of ccdt holding the session
   // takes them as typed at it, except while it waits on a choice there, which they would answer.
   const terminalRun = selected?.activeRun?.surface === 'terminal' ? selected.activeRun : undefined;
-  const inputDisabled =
+  // Why nothing can be sent now; what is written in the box waits for it. The box itself takes text all the same.
+  // Besides upstream's reasons, personal's own stay: an archived or forwarded session, a rotation under way, and a
+  // run that takes no follow-up (not native, and the queue is off) keep sending off as they kept the box locked.
+  const cannotSend =
     (!!selected && archive?.key !== archiveKey) ||
     !!linkedHistory?.forward ||
-    !connected ||
     rotation.working ||
     busy ||
+    refreshing ||
     !!history?.loading ||
     (terminalRun
       ? terminalRun.activity === 'waiting'
-      : !!selected?.activeRun && ((!nativeMode && !queueEnabled) || !ownsRun)) ||
-    refreshing;
+      : !!selected?.activeRun && ((!nativeMode && !queueEnabled) || !ownsRun));
+  const sendingOff = !connected
+    ? t('connection:reconnect.lost')
+    : terminalRun?.activity === 'waiting'
+      ? t('session:terminal.waiting')
+      : cannotSend
+        ? t('session:composer.wait')
+        : null;
+  const inputDisabled = !!sendingOff;
   // A terminal at rest is compacted as it would be by typing /compact there; another session, when no run holds it.
   const compactable = terminalRun
     ? connected && !busy && terminalRun.activity === 'idle'
@@ -966,6 +979,10 @@ export function App({
   // What is selected in the window joins the message being written: lines of a file as the file and their numbers,
   // where the caret is; a passage of the conversation or of a document quoted, with the caret after it.
   const messageBox = useRef<MessageInputHandle>(null);
+  // A session made or opened is one to write in; not on touch, where a keyboard would come up over it.
+  useEffect(() => {
+    if (!matchMedia('(pointer: coarse)').matches) messageBox.current?.focus();
+  }, [selected?.id]);
   const showMessageBox = () => {
     if (!sidePanelOpen) return;
     // The panel covers the conversation as a page, and on a narrow window.
@@ -1038,7 +1055,6 @@ export function App({
   const signedOut = !serverPool && !!state.account && !accountReady(state.account);
   const quotaSession = selected ?? state.sessions[0];
   const actionError = error instanceof RequestInterruptedError ? error.describe(connected) : error;
-  const currentError = actionError ?? state.error;
   // Offered when the service holds a newer installer than the running client.
   const upgrade =
     selfUpdating && version && state.release && isNewer(state.release, version)
@@ -1061,6 +1077,23 @@ export function App({
     selfUpdating && version && state.service && isNewer(state.service, version) && !upgrade
       ? state.service
       : null;
+  // Why a connection is not back yet stands with the notice that it is gone.
+  const currentError = actionError ?? (state.status === 'reconnecting' ? null : state.error);
+  // A drop is told once the first attempt to come back, after a second, did not mend it.
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (state.status !== 'reconnecting') return setLost(false);
+    const timer = setTimeout(() => setLost(true), LOST_MS);
+    return () => clearTimeout(timer);
+  }, [state.status]);
+  const lostNotice = lost && (
+    <div className="lost-notice" role="status" title={state.error?.split('\n')[0]}>
+      <Unplug />
+      <span>
+        {t(selected?.activeRun ? 'connection:reconnect.lostRun' : 'connection:reconnect.lost')}
+      </span>
+    </div>
+  );
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const upgrading = useClientUpgrade((message) => {
     setError(message || null);
@@ -2059,7 +2092,13 @@ export function App({
     if (!selected || !text.trim() || inputDisabled) return;
     const sessionId = selected.id;
     setSlashOpen(false);
+    const written = drafts.get(sessionId);
     await act(async () => {
+      // What was sent is cleared; what was typed on meanwhile stays.
+      const sent = () => {
+        const draft = drafts.get(sessionId);
+        setDraft(sessionId, draft.startsWith(written) ? draft.slice(written.length) : draft);
+      };
       try {
         if (terminalRun) {
           await client.request({
@@ -2068,7 +2107,7 @@ export function App({
             terminalId: terminalRun.id,
             text,
           });
-          setDraft(sessionId, '');
+          sent();
           return;
         }
         if (await rotation.sendAfterQuota(selected, text, scenario, true)) return;
@@ -2078,7 +2117,7 @@ export function App({
           text,
           scenario,
         });
-        setDraft(sessionId, '');
+        sent();
       } catch (error) {
         // Only a definitive rejection before acceptance may move this new message to another server.
         if (error instanceof RequestRejectedError && error.code === 'pool_unavailable') {
@@ -2927,6 +2966,24 @@ export function App({
       agents.close();
       return;
     }
+    // A character typed while the focus is on nothing that takes text is meant for the message: the box takes the
+    // focus, and the key with it. Space and Enter press what has the focus.
+    const at = event.target as HTMLElement;
+    if (
+      event.key.length === 1 &&
+      event.key !== ' ' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      place.page === 'chat' &&
+      !agents.active &&
+      !document.querySelector('[role="menu"]') &&
+      !at.isContentEditable &&
+      !at.closest('input, textarea, select, .file-panel, .browser-panel')
+    ) {
+      messageBox.current?.focus();
+      return;
+    }
     if (!prefs.shortcuts.enabled) return;
     if (!connected && state.status !== 'reconnecting') return;
     const combo = comboOf(event);
@@ -3643,6 +3700,7 @@ export function App({
                 disconnect={disconnect}
               />
             )}
+            {!selected && lostNotice}
             <Conversation
               agents={agents}
               openInFiles={filesAvailable ? (...args) => void openInFiles(...args) : undefined}
@@ -3755,21 +3813,6 @@ export function App({
                 return sent;
               }}
             />
-            {state.status === 'reconnecting' && (
-              <div className="elsewhere-bar" role="status">
-                <Unplug />
-                <p>
-                  {state.error
-                    ? t('connection:reconnect.bodyWithReason', {
-                        reason: state.error.split('\n')[0],
-                      })
-                    : t('connection:reconnect.body')}
-                </p>
-                <button type="button" className="button" onClick={disconnect}>
-                  {t('connection:reconnect.leave')}
-                </button>
-              </div>
-            )}
             {beside.length > 0 && (
               <div className="elsewhere-bar" role="status">
                 <Laptop />
@@ -3931,7 +3974,8 @@ export function App({
                 refreshing={refreshing}
                 canRefreshModels={!state.sessions.some((session) => session.activeRun)}
                 ownsRun={ownsRun}
-                inputDisabled={inputDisabled}
+                notice={lostNotice}
+                sendingOff={sendingOff}
                 controlsDisabled={controlsDisabled}
                 slashOpen={slashOpen}
                 setSlashOpen={setSlashOpen}
