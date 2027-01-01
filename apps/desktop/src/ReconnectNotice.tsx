@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw, Unplug } from 'lucide-react';
 import type { ClientState } from './client.ts';
+import { useT } from './i18n.ts';
 
 export default function ReconnectNotice({
   retry,
@@ -15,6 +16,7 @@ export default function ReconnectNotice({
   retryNow: () => void;
   disconnect: () => void;
 }) {
+  const t = useT();
   const [, tick] = useState(0);
   const nextAt = retry?.nextAt;
   useEffect(() => {
@@ -48,7 +50,7 @@ export default function ReconnectNotice({
         {waiting ? '立即重试' : '连接中…'}
       </button>
       <button type="button" className="button" onClick={disconnect}>
-        断开并回到登录页
+        {t('connection:reconnect.leave')}
       </button>
     </div>
   );

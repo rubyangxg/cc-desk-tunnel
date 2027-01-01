@@ -4187,10 +4187,6 @@ div.message-input[data-empty]::before {
   color: var(--faint);
   pointer-events: none;
 }
-div.message-input[aria-disabled] {
-  cursor: default;
-  color: var(--muted);
-}
 /* A file in a message: a small picture or a file's icon, and its name. */
 .path-chip {
   display: inline-flex;
@@ -4251,7 +4247,7 @@ a.path-chip:hover,
 .path-chip-remove:hover {
   color: var(--text);
 }
-div.message-input:not([aria-disabled]) .path-chip:hover .path-chip-remove {
+div.message-input .path-chip:hover .path-chip-remove {
   display: block;
 }
 .message-content .path-chip {
@@ -5606,6 +5602,28 @@ button.quota-period:hover {
 .reconnect-notice .button {
   padding: 6px 10px;
   font-size: 12px;
+}
+.lost-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 820px;
+  height: 30px;
+  margin: 0 auto 8px;
+  padding: 0 10px;
+  color: var(--warn-text);
+  font-size: 12.5px;
+  animation: appear 0.15s;
+}
+.lost-notice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lost-notice svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 .elsewhere-bar {
   display: flex;
