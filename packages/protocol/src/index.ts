@@ -71,6 +71,7 @@ export const PROTOCOL_HISTORY: Readonly<Record<string, number>> = {
   '0.4.71': 34,
   '0.4.72': 34,
   '0.4.73': 34,
+  '0.4.74': 34,
   '0.3.29': 35,
   '0.3.30': 36,
   '0.3.31': 37,
